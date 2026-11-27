@@ -32,11 +32,40 @@ Environment Setup:
 Create a .env file in the root directory:
 ```
 PORT=3000
-MONGO_URI=mongodb://localhost:27017/nest-mongo-user
+MONGO_URI=mongodb+srv://mongo-user-dev:<password>@<cluster host>/nest-mongo-user-dev?retryWrites=true&w=majority
 JWT_USER_SECRET=<64 hex characters>
 JWT_SERVICE_SECRET=<64 hex characters, another one>
 JWT_EXPIRES_IN=1h
 ```
+
+### Which database (since 2026-11-27)
+
+| Who                               | Database               | Atlas user                                        |
+| --------------------------------- | ---------------------- | ------------------------------------------------- |
+| production (Dokku)                | `test`                 | the production one                                |
+| local development (`.env`)        | `nest-mongo-user-dev`  | `mongo-user-dev`, `readWrite` on that database only |
+| tests                             | a `-test` database     | —                                                 |
+
+The production `MONGO_URI` names no database, so the driver opens `test`: that **is** the production
+database. Until 2026-11-27 the local `.env` used the production URI, and the e2e tests created and
+deleted accounts in production.
+
+The service now checks the database before connecting (`src/database/database-target.ts`) and logs it
+(`Using MongoDB database "…"`):
+
+- outside production (`NODE_ENV` other than `production`), it only starts on a database whose name ends
+  with `-dev` or `-test`;
+- in production, it refuses a `-dev` or `-test` database.
+
+The maintenance scripts (`set:agent-key`, `unlock:login`) boot the same module, so they follow the same
+rule. To run one against production on purpose, say so in the command, with the production URI:
+
+```powershell
+$env:NODE_ENV='production'; $env:MONGO_URI='<production URI>'; npm run set:agent-key
+```
+
+⚠️ Isolating the database does not isolate the exchange: the dev copy of an account keeps its sealed
+agent key, so a local gateway can still sign real Hyperliquid orders.
 
 Generate each JWT secret with the command below. The service refuses to start unless both are exactly
 64 hex characters: a passphrase can be guessed offline from any token a user receives.
