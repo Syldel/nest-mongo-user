@@ -44,7 +44,7 @@ JWT_EXPIRES_IN=1h
 | --------------------------------- | ---------------------- | ------------------------------------------------- |
 | production (Dokku)                | `test`                 | the production one                                |
 | local development (`.env`)        | `nest-mongo-user-dev`  | `mongo-user-dev`, `readWrite` on that database only |
-| tests                             | a `-test` database     | —                                                 |
+| e2e tests (`npm run test:e2e`)    | `nest-mongo-user-test`, in memory | —                                      |
 
 The production `MONGO_URI` names no database, so the driver opens `test`: that **is** the production
 database. Until 2026-11-27 the local `.env` used the production URI, and the e2e tests created and
@@ -66,6 +66,29 @@ $env:NODE_ENV='production'; $env:MONGO_URI='<production URI>'; npm run set:agent
 
 ⚠️ Isolating the database does not isolate the exchange: the dev copy of an account keeps its sealed
 agent key, so a local gateway can still sign real Hyperliquid orders.
+
+### Tests
+
+```bash
+npm test           # unit tests, no database
+npm run test:e2e   # the whole AppModule, on a throwaway in-memory MongoDB
+```
+
+The e2e tests never touch Atlas. `test/setup/mongo-memory.global-setup.ts` starts a real `mongod`
+(`mongodb-memory-server`, MongoDB 8.2.6) as a one-member replica set — the watcher opens a change stream
+— and sets `MONGO_URI` before the app reads `.env`. Webhook targets are emptied, so a test write never
+wakes a local bot. Each test file then refuses to run on anything but that in-memory database
+(`test/setup/in-memory-database-only.ts`).
+
+The `mongod` binary is downloaded once by `npm install` into `node_modules/.cache/mongodb-memory-server`
+(a ~820 MB zip on Windows, 74 MB once extracted; about 80 MB on macOS, 130 MB on Linux). An install with
+`--ignore-scripts` skips it: run `node node_modules/mongodb-memory-server/postinstall.js` to fetch it.
+
+`test:e2e` runs Jest with `--experimental-vm-modules`. Since the driver 7.8.0 (2026-11-05), the MongoDB
+client loads its `os` adapter with a dynamic `import()`, which Jest refuses without that flag. The
+driver swallows the failure and sends an empty client metadata document, and the server rejects the
+handshake (`Missing required sub-document 'driver'`). From that day until 2026-11-27 the e2e tests
+could not connect to any database, unnoticed because the CI does not run them.
 
 Generate each JWT secret with the command below. The service refuses to start unless both are exactly
 64 hex characters: a passphrase can be guessed offline from any token a user receives.

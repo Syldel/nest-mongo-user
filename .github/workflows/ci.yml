@@ -31,8 +31,12 @@ jobs:
           cache: npm
 
       # `npm ci` et non `npm install` : il installe le lockfile, exactement.
+      # Sans télécharger le `mongod` de mongodb-memory-server (environ 130 Mo
+      # sous Linux) : il ne sert qu'aux tests e2e, que cette CI ne lance pas.
       - name: Install dependencies
         run: npm ci
+        env:
+          MONGOMS_DISABLE_POSTINSTALL: 'true'
 
       # `lint:check` et non `lint` : ce dernier porte `--fix`, donc en CI il
       # corrigerait puis passerait, quelles que soient les violations.

@@ -5,5 +5,8 @@
   "testRegex": ".e2e-spec.ts$",
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
-  }
+  },
+  "globalSetup": "<rootDir>/setup/mongo-memory.global-setup.ts",
+  "globalTeardown": "<rootDir>/setup/mongo-memory.global-teardown.ts",
+  "setupFiles": ["<rootDir>/setup/in-memory-database-only.ts"]
 }
