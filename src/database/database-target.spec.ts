@@ -1,0 +1,123 @@
+import {
+  databaseNameOf,
+  MONGO_DEFAULT_DATABASE,
+  requireDatabaseTarget,
+} from './database-target';
+
+/**
+ * Quelle base un processus a le droit d'ouvrir. Le développement a écrit sur la
+ * production jusqu'au 2026-11-27 sans que rien ne le montre : ces règles sont
+ * ce qui l'empêche désormais, en plus des droits Atlas.
+ */
+const SRV =
+  'mongodb+srv://mongo-user-dev:s3cr%40t@cluster0.example.mongodb.net';
+
+describe('databaseNameOf', () => {
+  it('reads the database named after the host', () => {
+    expect(
+      databaseNameOf(`${SRV}/nest-mongo-user-dev?retryWrites=true&w=majority`),
+    ).toBe('nest-mongo-user-dev');
+  });
+
+  // La forme du `MONGO_URI` de production : l'hôte, puis les options.
+  it('finds no database in a URI that stops at the host', () => {
+    expect(databaseNameOf(SRV)).toBeNull();
+    expect(databaseNameOf(`${SRV}/`)).toBeNull();
+    expect(databaseNameOf(`${SRV}/?retryWrites=true`)).toBeNull();
+  });
+
+  it('reads it behind several hosts and without credentials', () => {
+    expect(
+      databaseNameOf(
+        'mongodb://a:27017,b:27017,c:27017/app-test?replicaSet=rs0',
+      ),
+    ).toBe('app-test');
+    expect(databaseNameOf('mongodb://localhost:27017/nest-mongo-user')).toBe(
+      'nest-mongo-user',
+    );
+  });
+
+  // Un « / » ou un « @ » encodé dans le mot de passe ne doit pas passer pour un nom de base.
+  it('is not misled by an encoded password', () => {
+    expect(
+      databaseNameOf('mongodb+srv://u:p%2Fq%40r@host.example.net/app-dev'),
+    ).toBe('app-dev');
+  });
+
+  it('refuses what is not a MongoDB connection string', () => {
+    expect(() => databaseNameOf('postgres://host/db')).toThrow(
+      'not a MongoDB connection string',
+    );
+  });
+});
+
+describe('requireDatabaseTarget', () => {
+  it('lets development run on its own database', () => {
+    expect(
+      requireDatabaseTarget(`${SRV}/nest-mongo-user-dev`, 'development'),
+    ).toBe('nest-mongo-user-dev');
+  });
+
+  it('lets the tests run on a test database', () => {
+    expect(requireDatabaseTarget(`${SRV}/nest-mongo-user-test`, 'test')).toBe(
+      'nest-mongo-user-test',
+    );
+  });
+
+  // L'incident du 2026-11-27, verrouillé : un `.env` de développement sur l'URI de production.
+  it('stops development on the production URI, which names no database', () => {
+    expect(() => requireDatabaseTarget(SRV, undefined)).toThrow(
+      `no database, so the driver would open "${MONGO_DEFAULT_DATABASE}"`,
+    );
+  });
+
+  it('stops development on any database that is not a dev or test one', () => {
+    expect(() =>
+      requireDatabaseTarget(`${SRV}/nest-mongo-user`, 'development'),
+    ).toThrow('the database "nest-mongo-user"');
+    // Une restauration de la production nommée « …-test-restore » reste la production.
+    expect(() =>
+      requireDatabaseTarget(`${SRV}/accounts-test-restore`, 'development'),
+    ).toThrow('the database "accounts-test-restore"');
+    // Le suffixe, pas une sous-chaîne : « dev » au milieu d'un nom ne suffit pas.
+    expect(() =>
+      requireDatabaseTarget(`${SRV}/dev-accounts`, 'development'),
+    ).toThrow('the database "dev-accounts"');
+  });
+
+  it('lets the production run on its database, named or not', () => {
+    expect(requireDatabaseTarget(SRV, 'production')).toBe(
+      MONGO_DEFAULT_DATABASE,
+    );
+    expect(requireDatabaseTarget(`${SRV}/test`, 'production')).toBe('test');
+  });
+
+  // L'erreur inverse : la production déployée sur une URI de développement.
+  it('stops the production on a dev or test database', () => {
+    expect(() =>
+      requireDatabaseTarget(`${SRV}/nest-mongo-user-dev`, 'production'),
+    ).toThrow('from a production process');
+  });
+
+  it.each([undefined, '', '  '])('names a missing URI %p', (uri) => {
+    expect(() => requireDatabaseTarget(uri, 'development')).toThrow(
+      'MONGO_URI is not defined in environment variables',
+    );
+  });
+
+  // L'URI porte le mot de passe : aucun message ne doit le recopier.
+  it('never repeats the URI in its message', () => {
+    for (const [uri, env] of [
+      [SRV, 'development'],
+      [`${SRV}/nest-mongo-user-dev`, 'production'],
+    ] as const) {
+      try {
+        requireDatabaseTarget(uri, env);
+        throw new Error('expected a refusal');
+      } catch (error) {
+        expect((error as Error).message).not.toContain('s3cr');
+        expect((error as Error).message).not.toContain('cluster0');
+      }
+    }
+  });
+});
