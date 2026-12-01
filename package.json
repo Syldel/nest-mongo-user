@@ -91,6 +91,6 @@
   "allowScripts": {
     "unrs-resolver": false,
     "bcrypt": false,
-    "github:Syldel/trading-shared-types#d9f1dd9f6240e5e5eae9f6c4f1054c023a2ec075": true
+    "github:Syldel/trading-shared-types#978a08d7dc2f856432c802182e192ab207051980": true
   }
 }
