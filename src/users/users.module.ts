@@ -4,11 +4,13 @@ import { User, UserSchema } from './user.schema';
 import { UsersService } from './users.service';
 import { ServiceAuthModule } from '../auth/service-auth.module';
 import { InternalUsersController } from './internal-users.controller';
+import { PairsModule } from '../pairs/pairs.module';
 
 @Module({
   imports: [
     MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]),
     ServiceAuthModule,
+    PairsModule,
   ],
   controllers: [InternalUsersController],
   providers: [UsersService],

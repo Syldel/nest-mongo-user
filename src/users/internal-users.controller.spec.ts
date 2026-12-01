@@ -8,6 +8,7 @@ import { ServiceAuthGuard } from '../auth/service-auth.guard';
 import { ServiceScopeGuard } from '../auth/service-scope.guard';
 import { InternalUsersController } from './internal-users.controller';
 import { UsersService } from './users.service';
+import { PairsService } from '../pairs/pairs.service';
 
 /**
  * Ce que `@ServiceAccess` a posé sur une route : le garde d'authentification
@@ -64,7 +65,7 @@ describe('InternalUsersController', () => {
       const usersService = {
         findByIdWithAgentKey: jest.fn().mockResolvedValue(user),
       } as unknown as UsersService;
-      return new InternalUsersController(usersService);
+      return new InternalUsersController(usersService, {} as PairsService);
     }
 
     // Un objet et non la chaîne nue : Nest enverrait une chaîne en text/html,
@@ -132,14 +133,15 @@ describe('InternalUsersController', () => {
       process.env.NODE_ENV = previousEnv;
     });
 
-    it('should refuse to delete in production', () => {
+    it('should refuse to delete in production', async () => {
       process.env.NODE_ENV = 'production';
       const usersService = { deleteByWallet: jest.fn() };
       const controller = new InternalUsersController(
         usersService as unknown as UsersService,
+        {} as PairsService,
       );
 
-      expect(() => controller.deleteByWallet('0xabc')).toThrow(
+      await expect(controller.deleteByWallet('0xabc')).rejects.toThrow(
         ForbiddenException,
       );
       expect(usersService.deleteByWallet).not.toHaveBeenCalled();

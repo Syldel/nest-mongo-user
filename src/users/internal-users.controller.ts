@@ -7,26 +7,39 @@ import {
 } from '@nestjs/common';
 import { readStoredAgent, readStoredAgentKey } from './agent-key';
 import { UsersService } from './users.service';
+import { PairsService } from '../pairs/pairs.service';
 import { ServiceAccess } from '../auth/service-access.decorator';
 
 @Controller('internal/users')
 export class InternalUsersController {
-  constructor(private usersService: UsersService) {}
+  constructor(
+    private usersService: UsersService,
+    private pairsService: PairsService,
+  ) {}
 
+  /**
+   * Ce que le bot lit à chaque synchronisation : les comptes, leurs paires
+   * assemblées dans `tradingSettings` sous la forme `IExchange` d'avant
+   * l'étape 5a, sans `id` ni `version` — le bot ne change pas.
+   */
   @ServiceAccess('users:read')
   @Get()
   async findAllUsers() {
-    return this.usersService.findAll();
+    return this.pairsService.viewsOf(await this.usersService.findAll());
   }
 
   @ServiceAccess('users:write')
   @Delete('by-wallet/:wallet')
-  deleteByWallet(@Param('wallet') wallet: string) {
+  async deleteByWallet(@Param('wallet') wallet: string) {
     if (process.env.NODE_ENV === 'production') {
       throw new ForbiddenException(
         'Deletion by wallet is disabled in production',
       );
     }
+    // Les paires d'abord : un compte supprimé n'en laisse pas d'orphelines,
+    // que `/internal/users` ne rendrait plus mais que la collection garderait.
+    const user = await this.usersService.findOneByWallet(wallet);
+    if (user !== null) await this.pairsService.removeAllOf(String(user._id));
     return this.usersService.deleteByWallet(wallet);
   }
 

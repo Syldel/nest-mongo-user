@@ -7,11 +7,13 @@ import {
   Req,
   Patch,
   ForbiddenException,
+  GoneException,
   UseFilters,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
 import { UsersService } from '../users/users.service';
+import { PairsService, type AccountView } from '../pairs/pairs.service';
 import { RegisterDto, LoginDto, ChangePasswordDto } from './dto/auth.dto';
 import { AuthGuard } from './auth.guard';
 import { LoginThrottledFilter } from './login-throttle/login-throttled.filter';
@@ -22,6 +24,7 @@ export class AuthController {
   constructor(
     private authService: AuthService,
     private usersService: UsersService,
+    private pairsService: PairsService,
   ) {}
 
   @Post('register')
@@ -46,18 +49,34 @@ export class AuthController {
     return this.authService.changePassword(req.user!.id, dto);
   }
 
+  /**
+   * Le compte, ses paires assemblées dans `tradingSettings` sous la forme
+   * d'avant l'étape 5a : les écrans de l'app qui lisent les paires ici ne
+   * changent pas. Bot Strategies, qui les écrit, lit `GET /pairs`.
+   */
   @UseGuards(AuthGuard)
   @Get('me')
-  getProfile(@Req() req: Request) {
-    return this.usersService.findById(req.user!.id);
+  async getProfile(@Req() req: Request): Promise<AccountView | null> {
+    const user = await this.usersService.findById(req.user!.id);
+    return user === null ? null : this.pairsService.viewOf(user);
   }
 
+  /**
+   * Retirée le 2026-12-01 (étape 5a). Elle remplaçait tout `tradingSettings`
+   * d'un bloc, depuis la copie que l'écran avait chargée : un appareil
+   * effaçait sans un mot le réglage fait sur un autre. Elle répond `410` et
+   * nomme les routes qui la remplacent, pour qu'un ancien build de l'app
+   * échoue bruyamment au lieu d'écraser.
+   */
   @UseGuards(AuthGuard)
   @Patch('strategy')
-  async updateMyStrategy(
-    @Req() req: Request,
-    @Body() strategyDto: Record<string, unknown>,
-  ) {
-    return this.usersService.updateStrategy(req.user!.id, strategyDto);
+  retiredStrategyRoute(): never {
+    throw new GoneException({
+      code: 'ROUTE_RETIRED',
+      message:
+        'PATCH /auth/strategy was retired on 2026-12-01: write each pair with ' +
+        'POST /pairs, PUT /pairs/:id and DELETE /pairs/:id, and an exchange switch ' +
+        'with PATCH /exchanges/:exchange. Update the app.',
+    });
   }
 }

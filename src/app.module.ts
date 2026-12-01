@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module';
 import { requireDatabaseTarget } from './database/database-target';
 import { ServiceAuthModule } from './auth/service-auth.module';
 import { User, UserSchema } from './users/user.schema';
+import { Pair, PairSchema } from './pairs/pair.schema';
 import { HttpClientService } from './utils/http-client.service';
 import { WebhookService } from './webhook/webhook.service';
 import { MongoWatcherService } from './watcher/mongo-watcher.service';
@@ -28,7 +29,11 @@ import { MongoWatcherService } from './watcher/mongo-watcher.service';
       },
     }),
 
-    MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]),
+    // Le watcher surveille les comptes et les paires.
+    MongooseModule.forFeature([
+      { name: User.name, schema: UserSchema },
+      { name: Pair.name, schema: PairSchema },
+    ]),
 
     AuthModule,
     ServiceAuthModule,

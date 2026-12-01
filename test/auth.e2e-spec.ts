@@ -223,20 +223,17 @@ describe('Auth e2e', () => {
     });
   });
 
-  it('✅ update strategy', async () => {
-    const res = await request(app.getHttpServer())
+  // Retirée le 2026-12-01 : elle réécrivait tout `tradingSettings` d'un bloc.
+  // Les paires s'écrivent une par une (`test/pairs.e2e-spec.ts`).
+  it('❌ refuses the retired bulk write of tradingSettings', async () => {
+    await request(app.getHttpServer())
       .patch('/auth/strategy')
       .set('Authorization', `Bearer ${accessToken}`)
       .send({
         bot: 'mean-reversion',
         maxRisk: 2,
       })
-      .expect(200);
-
-    const user = res.body as User;
-    expect(user.tradingSettings.bot).toBe('mean-reversion');
-    expect(user).not.toHaveProperty('password');
-    expect(user).not.toHaveProperty('agentKey');
+      .expect(410);
   });
 
   describe('change password', () => {

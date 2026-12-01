@@ -1,0 +1,80 @@
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  MAX_PAIRS_PER_ACCOUNT,
+  type PairConflict,
+  type PairIssue,
+  type PairNameTaken,
+  type PairRecord,
+  type PairRejection,
+  type PairsFull,
+  type PairsNotMigrated,
+  type UnknownExchange,
+} from '@syldel/trading-shared-types';
+
+/**
+ * Les refus des routes de paires, chacun avec le corps du contrat
+ * (`PairsErrorBody`). Une exception Nest construite sur un objet le renvoie
+ * tel quel : l'app lit `code`, jamais le texte.
+ */
+
+export function invalidPair(issues: PairIssue[]): BadRequestException {
+  const body: PairRejection = {
+    code: 'INVALID_PAIR',
+    message: issues.map((issue) => issue.message).join(' '),
+    issues,
+  };
+  return new BadRequestException(body);
+}
+
+export function staleVersion(current: PairRecord | null): ConflictException {
+  const body: PairConflict = {
+    code: 'STALE_VERSION',
+    message:
+      current === null
+        ? 'The pair no longer exists on the account: it was deleted elsewhere.'
+        : `The pair changed elsewhere: the account holds version ${current.version}.`,
+    current,
+  };
+  return new ConflictException(body);
+}
+
+export function pairNameTaken(current: PairRecord): ConflictException {
+  const body: PairNameTaken = {
+    code: 'PAIR_NAME_TAKEN',
+    message: `${current.exchange} already has a pair named ${current.name}.`,
+    current,
+  };
+  return new ConflictException(body);
+}
+
+export function unknownExchange(exchange: string): NotFoundException {
+  const body: UnknownExchange = {
+    code: 'UNKNOWN_EXCHANGE',
+    message: `The account has no exchange "${exchange}".`,
+    exchange,
+  };
+  return new NotFoundException(body);
+}
+
+export function pairsFull(): ConflictException {
+  const body: PairsFull = {
+    code: 'PAIRS_FULL',
+    message: `The account already holds ${MAX_PAIRS_PER_ACCOUNT} pairs, the limit.`,
+    limit: MAX_PAIRS_PER_ACCOUNT,
+  };
+  return new ConflictException(body);
+}
+
+export function pairsNotMigrated(count: number): ConflictException {
+  const body: PairsNotMigrated = {
+    code: 'PAIRS_NOT_MIGRATED',
+    message:
+      `The account still keeps ${count} pair(s) in tradingSettings: ` +
+      'they must be moved by `npm run migrate:pairs` before any pair is written.',
+  };
+  return new ConflictException(body);
+}

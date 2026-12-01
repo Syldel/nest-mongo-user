@@ -157,14 +157,4 @@ describe('UsersService', () => {
 
     expect(created).toEqual({ _id: 'u1', username: 'alice' });
   });
-
-  it('should refuse trading settings above 10 000 characters', async () => {
-    const model = { findByIdAndUpdate: jest.fn() };
-    const huge = { notes: 'x'.repeat(10_000) };
-
-    await expect(serviceWith(model).updateStrategy('u1', huge)).rejects.toThrow(
-      'Settings object is too large',
-    );
-    expect(model.findByIdAndUpdate).not.toHaveBeenCalled();
-  });
 });

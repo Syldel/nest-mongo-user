@@ -8,21 +8,53 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Subject, Subscription } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
-import { ChangeStream } from 'mongodb';
+import { ChangeStream, ChangeStreamDocument } from 'mongodb';
 import { User } from '../users/user.schema';
+import { Pair } from '../pairs/pair.schema';
 import { WebhookService } from '../webhook/webhook.service';
+
+/**
+ * Une collection surveillée, et les opérations qui doivent resynchroniser le
+ * bot.
+ *
+ * ⚠️ Les suppressions de **paires** en font partie, à la différence de celles
+ * de comptes : une paire supprimée que le bot n'apprend qu'à la
+ * synchronisation suivante continuerait d'être tradée jusque-là.
+ */
+interface WatchedCollection {
+  label: string;
+  model: Model<unknown>;
+  operations: readonly ChangeStreamDocument['operationType'][];
+}
 
 @Injectable()
 export class MongoWatcherService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MongoWatcherService.name);
   private readonly syncSubject = new Subject<void>();
   private syncSubscription: Subscription;
-  private changeStream: ChangeStream<User>;
+  private readonly changeStreams = new Map<string, ChangeStream>();
+  private readonly restartTimers = new Set<NodeJS.Timeout>();
+  private shuttingDown = false;
+  private readonly watched: WatchedCollection[];
 
   constructor(
-    @InjectModel(User.name) private userModel: Model<User>,
+    @InjectModel(User.name) userModel: Model<User>,
+    @InjectModel(Pair.name) pairModel: Model<Pair>,
     private readonly webhookService: WebhookService,
-  ) {}
+  ) {
+    this.watched = [
+      {
+        label: 'users',
+        model: userModel as Model<unknown>,
+        operations: ['insert', 'update', 'replace'],
+      },
+      {
+        label: 'pairs',
+        model: pairModel as Model<unknown>,
+        operations: ['insert', 'update', 'replace', 'delete'],
+      },
+    ];
+  }
 
   onModuleInit() {
     this.syncSubscription = this.syncSubject
@@ -34,50 +66,74 @@ export class MongoWatcherService implements OnModuleInit, OnModuleDestroy {
         this.webhookService.notifyAll();
       });
 
-    this.startWatching();
+    for (const collection of this.watched) this.startWatching(collection);
   }
 
-  private startWatching() {
+  private startWatching(collection: WatchedCollection) {
     this.logger.log(
-      '\uf002 Starting MongoDB Change Stream on "users" collection...',
+      `\uf002 Starting MongoDB Change Stream on "${collection.label}" collection...`,
     );
 
-    this.changeStream = this.userModel.watch([], {
-      fullDocument: 'updateLookup',
-    });
+    const changeStream: ChangeStream = collection.model.watch([]);
+    this.changeStreams.set(collection.label, changeStream);
 
-    this.changeStream.on('change', (change) => {
-      // On ignore les suppressions si on ne veut pas sync sur un delete,
-      // ou on filtre sur certains types d'opérations : 'insert', 'update', 'replace'
-      const validOps = ['insert', 'update', 'replace'];
-
-      if (validOps.includes(change.operationType)) {
-        this.logger.debug(`[DB Change] Operation: ${change.operationType}`);
+    changeStream.on('change', (change: ChangeStreamDocument) => {
+      if (collection.operations.includes(change.operationType)) {
+        this.logger.debug(
+          `[DB Change] ${collection.label}: ${change.operationType}`,
+        );
         this.syncSubject.next();
       }
     });
 
-    this.changeStream.on('error', (err) => {
-      this.logger.error('❌ MongoDB Change Stream Error:', err);
-      // Optionnel : Tenter une reconnexion après quelques secondes
-      setTimeout(() => this.startWatching(), 10000);
+    /**
+     * Un flux en erreur est remplacé **une fois**. Mesuré le 2026-12-01 dans
+     * les tests e2e : un flux fermé lève une erreur par changement déjà en
+     * route (« ChangeStream is closed »), trente-deux d'un coup. Chacune
+     * programmait une relance, donc autant de flux en double — et, après
+     * l'arrêt du service, des flux rouverts sur une application fermée.
+     */
+    changeStream.on('error', (err) => {
+      if (
+        this.shuttingDown ||
+        this.changeStreams.get(collection.label) !== changeStream
+      ) {
+        return;
+      }
+      this.changeStreams.delete(collection.label);
+      this.logger.error(
+        `❌ MongoDB Change Stream Error on "${collection.label}":`,
+        err,
+      );
+      void changeStream.close().catch(() => undefined);
+      const timer = setTimeout(() => {
+        this.restartTimers.delete(timer);
+        if (!this.shuttingDown) this.startWatching(collection);
+      }, 10000);
+      this.restartTimers.add(timer);
     });
   }
 
   async onModuleDestroy() {
+    this.shuttingDown = true;
+    for (const timer of this.restartTimers) clearTimeout(timer);
+    this.restartTimers.clear();
+
     this.logger.log('\uf1e6 Shutting down MongoDB Watcher...');
 
     if (this.syncSubscription) {
       this.syncSubscription.unsubscribe();
     }
 
-    if (this.changeStream) {
+    for (const [label, changeStream] of this.changeStreams) {
       try {
-        await this.changeStream.close();
-        this.logger.log('✅ MongoDB Change Stream closed.');
+        await changeStream.close();
+        this.logger.log(`✅ MongoDB Change Stream on "${label}" closed.`);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
-        this.logger.error(`❌ Error closing Change Stream: ${msg}`);
+        this.logger.error(
+          `❌ Error closing Change Stream on "${label}": ${msg}`,
+        );
       }
     }
   }

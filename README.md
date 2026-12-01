@@ -115,18 +115,57 @@ curl -X GET http://localhost:3000/auth/me \
      -H "Content-Type: application/json"
 ```
 
-Update Trading Settings
+### Pairs (since 2026-12-01)
+
+A pair of the bot is one document of the `pairs` collection, written one at a time with the version the
+client believes current. `PATCH /auth/strategy`, which rewrote all of `tradingSettings` at once (and let a
+device silently erase what another had just set), answers `410 Gone`.
+
+| Route                                 | Body → answer                                   |
+| ------------------------------------- | ----------------------------------------------- |
+| `GET /pairs`                          | → the account's pairs, in creation order        |
+| `POST /pairs`                         | `{ exchange, pair }` → `201`, version 1         |
+| `PUT /pairs/:id`                      | `{ pair, expectedVersion }` → the next version  |
+| `DELETE /pairs/:id?expectedVersion=n` | → `204`                                         |
+| `PATCH /exchanges/:exchange`          | `{ enabled }` → the exchange switch, alone      |
+
+All take a user token; the owner is always the token's. A stale version answers `409 STALE_VERSION` with
+what the account holds (`current: null` if the pair was deleted elsewhere); a name already used on the
+exchange answers `409 PAIR_NAME_TAKEN`. The contract — types, error bodies and the checks the app applies
+too — is `exchange-pairs.ts` in `@syldel/trading-shared-types`.
+
+`GET /auth/me` and `GET /internal/users` still serve the pairs inside `tradingSettings.<exchange>.pairs`,
+in the exact `IExchangePair` shape: the bot did not change.
+
+**This service depends on `@syldel/trading-shared-types` for the account contract only.** Its catalogue
+and the validation of what a strategy means belong to the bot; `src/testing/shared-types-imports.spec.ts`
+lists the only values that may be imported.
+
+The package is pinned by git tag and builds its `dist/` in its `prepare` script at install. That script is
+approved in `allowScripts`, **pinned to the tag's commit**: after moving to a new tag, approve it again.
 
 ```bash
-curl -X PATCH http://localhost:3000/auth/settings \
-     -H "Authorization: Bearer YOUR_TOKEN_HERE" \
-     -H "Content-Type: application/json" \
-     -d '{
-       "botId": "alpha-1",
-       "strategy": "EMA-Cross",
-       "leverage": 5
-     }'
+npm install github:Syldel/trading-shared-types#vX.Y.Z
+npm install-scripts approve @syldel/trading-shared-types
 ```
+
+npm 11.19 still runs an unapproved script and only warns; a stricter npm would install the package
+without `dist/`.
+
+#### Moving the pairs out of `tradingSettings`
+
+```bash
+npm run migrate:pairs             # dry run: says, account by account, what would move
+npm run migrate:pairs -- --apply  # writes it
+```
+
+All or nothing per account: a single refused pair (an older shape, a duplicate name) leaves the account
+untouched, and the output names why. Nothing is rewritten or dropped. It can be run again. Until an
+account is migrated, its pairs are still served from `tradingSettings` (the bot never sees zero pairs) and
+every pair write is refused with `409 PAIRS_NOT_MIGRATED`. ⚠️ That fallback goes once production is migrated.
+
+In production, in this order: deploy the service, run the migration with the production URI (see "Which
+database"), then ship the app. An older app build fails loudly on `410` at its first save.
 
 ## 🛡️ Security Best Practices
 Type Safety: Custom AuthGuard and Request interfaces ensure no any types are used in sensitive authentication logic.

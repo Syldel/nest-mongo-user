@@ -1,0 +1,216 @@
+import type { PairRecord } from '@syldel/trading-shared-types';
+import {
+  assembleTradingSettings,
+  legacyPairCount,
+  toPairRecord,
+} from './trading-settings-assembly';
+import type { Pair } from './pair.schema';
+
+/**
+ * Ce que le bot et les écrans de l'app lisent dans `tradingSettings` ne doit
+ * pas bouger quand les paires changent d'emplacement : c'est ce qui permet de
+ * faire l'étape 5a sans toucher au bot.
+ */
+const record = (overrides: Partial<PairRecord> = {}): PairRecord => ({
+  id: 'pr_0123456789abcdef01234567',
+  exchange: 'hyperliquid',
+  name: 'BTC',
+  ratio: 5,
+  enabled: true,
+  interval: '240',
+  strategy: {
+    name: 'Basic HMA 9X21',
+    shortname: 'advanced-rules',
+    exitBehavior: 'STRATEGY_SIGNAL',
+  },
+  version: 4,
+  createdAt: '2026-12-01T10:00:00.000Z',
+  storedAt: '2026-12-01T11:00:00.000Z',
+  ...overrides,
+});
+
+describe('assembleTradingSettings', () => {
+  it('serves the pairs of the collection in the shape the bot has always read', () => {
+    const { tradingSettings, warnings } = assembleTradingSettings(
+      { hyperliquid: { enabled: true } },
+      [record(), record({ name: 'xyz:BRENTOIL', enabled: false })],
+    );
+
+    expect(tradingSettings).toEqual({
+      hyperliquid: {
+        enabled: true,
+        pairs: [
+          {
+            name: 'BTC',
+            ratio: 5,
+            enabled: true,
+            interval: '240',
+            strategy: record().strategy,
+          },
+          {
+            name: 'xyz:BRENTOIL',
+            ratio: 5,
+            enabled: false,
+            interval: '240',
+            strategy: record().strategy,
+          },
+        ],
+      },
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  it('never gives the bot what the account alone writes', () => {
+    const { tradingSettings } = assembleTradingSettings(
+      { hyperliquid: { enabled: true } },
+      [record()],
+    );
+    const pair = tradingSettings.hyperliquid.pairs[0];
+    for (const field of [
+      'id',
+      'exchange',
+      'version',
+      'createdAt',
+      'storedAt',
+    ]) {
+      expect(pair).not.toHaveProperty(field);
+    }
+  });
+
+  it('keeps the order it receives, which is the order of creation', () => {
+    const { tradingSettings } = assembleTradingSettings({ hyperliquid: {} }, [
+      record({ name: 'ETH' }),
+      record({ name: 'BTC' }),
+    ]);
+    expect(tradingSettings.hyperliquid.pairs.map((pair) => pair.name)).toEqual([
+      'ETH',
+      'BTC',
+    ]);
+  });
+
+  it('gives an exchange without pairs an empty list, as IExchange requires', () => {
+    expect(
+      assembleTradingSettings({ hyperliquid: { enabled: false } }, [])
+        .tradingSettings,
+    ).toEqual({ hyperliquid: { enabled: false, pairs: [] } });
+  });
+
+  // Le repli de la bascule : entre le déploiement et la migration, le bot ne
+  // doit pas voir « zéro paire ».
+  it('serves the pairs still kept in tradingSettings, and says so', () => {
+    const legacy = { name: 'ETH', ratio: 3, interval: '15', enabled: true };
+    const { tradingSettings, warnings } = assembleTradingSettings(
+      { hyperliquid: { enabled: true, pairs: [legacy] } },
+      [],
+    );
+
+    expect(tradingSettings.hyperliquid.pairs).toEqual([legacy]);
+    expect(warnings).toEqual([
+      expect.stringContaining('1 pair(s) still in tradingSettings'),
+    ]);
+  });
+
+  it('serves a pair whose exchange is gone from the account, and says so instead of hiding it', () => {
+    const { tradingSettings, warnings } = assembleTradingSettings({}, [
+      record(),
+    ]);
+
+    expect(tradingSettings.hyperliquid.pairs).toHaveLength(1);
+    expect(tradingSettings.hyperliquid).not.toHaveProperty('enabled');
+    expect(warnings).toEqual([
+      expect.stringContaining('the account has no such exchange'),
+    ]);
+  });
+
+  it('serves an account without tradingSettings as empty, without a warning', () => {
+    expect(assembleTradingSettings(undefined, [])).toEqual({
+      tradingSettings: {},
+      warnings: [],
+    });
+  });
+
+  it.each([
+    ['a list', []],
+    ['a text', 'x'],
+  ])('names tradingSettings stored as %s', (_label, stored) => {
+    expect(assembleTradingSettings(stored, []).warnings).toEqual([
+      expect.stringContaining('tradingSettings is not an object'),
+    ]);
+  });
+
+  it('names an exchange stored as something else than an object, and leaves it out', () => {
+    const { tradingSettings, warnings } = assembleTradingSettings(
+      { hyperliquid: true },
+      [],
+    );
+    expect(tradingSettings).toEqual({});
+    expect(warnings).toEqual([
+      expect.stringContaining('tradingSettings.hyperliquid is not an object'),
+    ]);
+  });
+
+  it('names a pairs field that is not a list, and leaves it out', () => {
+    const { tradingSettings, warnings } = assembleTradingSettings(
+      { hyperliquid: { enabled: true, pairs: { BTC: {} } } },
+      [],
+    );
+    expect(tradingSettings.hyperliquid).toEqual({ enabled: true, pairs: [] });
+    expect(warnings).toEqual([expect.stringContaining('is not a list')]);
+  });
+});
+
+describe('legacyPairCount', () => {
+  it('counts the pairs still kept in tradingSettings, every exchange included', () => {
+    expect(
+      legacyPairCount({
+        hyperliquid: { enabled: true, pairs: [{}, {}] },
+        other: { pairs: [{}] },
+      }),
+    ).toBe(3);
+  });
+
+  // Une liste vide ne porte aucune paire qui pourrait doubler une paire de
+  // la collection : elle ne bloque pas les écritures.
+  it.each([
+    [{ hyperliquid: { enabled: true } }],
+    [{ hyperliquid: { pairs: [] } }],
+    [undefined],
+    ['x'],
+  ])('finds none in %p', (stored) => {
+    expect(legacyPairCount(stored)).toBe(0);
+  });
+});
+
+describe('toPairRecord', () => {
+  const stored: Pair = {
+    pairId: 'pr_0123456789abcdef01234567',
+    ownerId: '507f1f77bcf86cd799439011',
+    exchange: 'hyperliquid',
+    name: 'BTC',
+    ratio: 5,
+    interval: '240',
+    version: 2,
+    createdAt: new Date('2026-12-01T10:00:00Z'),
+    storedAt: new Date('2026-12-01T11:00:00Z'),
+  };
+
+  it('names the id as the contract does, and never exposes the owner', () => {
+    const result = toPairRecord(stored);
+    expect(result.id).toBe(stored.pairId);
+    expect(result).not.toHaveProperty('pairId');
+    expect(result).not.toHaveProperty('ownerId');
+  });
+
+  it('gives dates in ISO 8601, in UTC', () => {
+    expect(toPairRecord(stored)).toMatchObject({
+      createdAt: '2026-12-01T10:00:00.000Z',
+      storedAt: '2026-12-01T11:00:00.000Z',
+    });
+  });
+
+  it('leaves absent optional fields absent, and keeps a disabled flag', () => {
+    expect(toPairRecord(stored)).not.toHaveProperty('enabled');
+    expect(toPairRecord(stored)).not.toHaveProperty('strategy');
+    expect(toPairRecord({ ...stored, enabled: false }).enabled).toBe(false);
+  });
+});

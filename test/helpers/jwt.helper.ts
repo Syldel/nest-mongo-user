@@ -2,12 +2,13 @@ import { JwtService } from '@nestjs/jwt';
 import { JwtServicePayload } from '../../src/auth/interfaces/jwt-service-payload.interface';
 import { JwtUserPayload } from '../../src/auth/interfaces/jwt-user-payload.interface';
 
-export function generateUserToken(jwtSecret: string) {
+/** `sub` : l'`_id` du compte, pour une route qui lit le compte du jeton. */
+export function generateUserToken(jwtSecret: string, sub = 'user-id-123') {
   const jwt = new JwtService({ secret: jwtSecret });
 
   return jwt.sign<JwtUserPayload>(
     {
-      sub: 'user-id-123',
+      sub,
       wallet: '0x123',
       username: 'testuser',
     },

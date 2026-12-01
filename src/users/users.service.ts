@@ -57,21 +57,6 @@ export class UsersService {
     return this.userModel.findById(id).select('agentKey agent').exec();
   }
 
-  async updateStrategy(userId: string, strategyData: Record<string, unknown>) {
-    if (JSON.stringify(strategyData).length > 10000) {
-      throw new Error('Settings object is too large');
-    }
-
-    // We use { returnDocument: 'after' } to return the updated document
-    return this.userModel
-      .findByIdAndUpdate(
-        userId,
-        { $set: { tradingSettings: strategyData } },
-        { returnDocument: 'after' },
-      )
-      .exec();
-  }
-
   /**
    * La clé et ses données publiques en une seule mise à jour : une clé neuve
    * avec l'expiration de l'ancienne ferait refuser ou laisser passer à tort.
