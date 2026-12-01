@@ -86,3 +86,59 @@ export function requireDatabaseTarget(
 
   return database;
 }
+
+/** Un nom de base MongoDB sûr : lettres, chiffres, « _ » et « - », 1 à 63 caractères. */
+const DATABASE_NAME = /^[A-Za-z0-9_-]{1,63}$/;
+
+/**
+ * La base de la bibliothèque des stratégies (`STRATEGIES_DATABASE`), ouverte
+ * avec les identifiants de `MONGO_URI` sous un autre nom (étape 5b, décidé
+ * le 2026-12-01) : le module `strategies` s'organise comme un service à
+ * venir, et l'extraire reviendra à déplacer cette base et à changer une URL.
+ *
+ * Même règle que la base des comptes — `-dev` ou `-test` hors production,
+ * jamais l'un des deux en production —, plus deux refus :
+ *
+ * - **absente** : le service ne démarre pas. Un repli silencieux sur la base
+ *   des comptes défairait la séparation sans que rien ne le dise ;
+ * - **la même que celle des comptes** : pour la même raison.
+ */
+export function requireStrategiesDatabase(
+  name: string | undefined,
+  accountsDatabase: string,
+  nodeEnv: string | undefined,
+): string {
+  if (name === undefined || name.trim() === '') {
+    throw new Error(
+      'STRATEGIES_DATABASE is not defined in environment variables: name the database of the ' +
+        'strategy library (strategies-dev in development, strategies in production).',
+    );
+  }
+  if (!DATABASE_NAME.test(name)) {
+    throw new Error(
+      `STRATEGIES_DATABASE "${name}" is not a database name: letters, digits, "_" or "-", at most 63.`,
+    );
+  }
+  if (name === accountsDatabase) {
+    throw new Error(
+      `STRATEGIES_DATABASE names "${name}", the database of the accounts: the strategy ` +
+        'library keeps a database of its own.',
+    );
+  }
+
+  const isProduction = nodeEnv === 'production';
+  const isNonProductionDatabase = NON_PRODUCTION_DATABASE.test(name);
+  if (isProduction && isNonProductionDatabase) {
+    throw new Error(
+      `STRATEGIES_DATABASE names "${name}", a development or test database, from a production ` +
+        'process (NODE_ENV=production).',
+    );
+  }
+  if (!isProduction && !isNonProductionDatabase) {
+    throw new Error(
+      `STRATEGIES_DATABASE names "${name}", outside production (NODE_ENV=${nodeEnv ?? 'unset'}). ` +
+        'Development and tests use a database whose name ends with "-dev" or "-test" (strategies-dev).',
+    );
+  }
+  return name;
+}

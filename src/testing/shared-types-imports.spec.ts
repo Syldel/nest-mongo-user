@@ -44,6 +44,12 @@ const ALLOWED_VALUE_IMPORTS: readonly string[] = [
   'MAX_STRATEGY_NAME_LENGTH',
   'MAX_STRATEGY_DESCRIPTION_LENGTH',
   'STRATEGY_ID_PATTERN',
+  // Le corps de `PUT` et la version de `DELETE`, et le délai de purge des
+  // traces que l'index TTL applique (contrat 0.42.0) : la forme et la durée de
+  // vie du document, rien de son sens.
+  'checkStrategyLibraryWrite',
+  'checkStrategyLibraryExpectedVersion',
+  'STRATEGY_TRACE_RETENTION_DAYS',
 ];
 
 const IMPORT_RE =

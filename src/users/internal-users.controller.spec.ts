@@ -9,6 +9,7 @@ import { ServiceScopeGuard } from '../auth/service-scope.guard';
 import { InternalUsersController } from './internal-users.controller';
 import { UsersService } from './users.service';
 import { PairsService } from '../pairs/pairs.service';
+import { StrategiesService } from '../strategies/strategies.service';
 
 /**
  * Ce que `@ServiceAccess` a posé sur une route : le garde d'authentification
@@ -65,7 +66,11 @@ describe('InternalUsersController', () => {
       const usersService = {
         findByIdWithAgentKey: jest.fn().mockResolvedValue(user),
       } as unknown as UsersService;
-      return new InternalUsersController(usersService, {} as PairsService);
+      return new InternalUsersController(
+        usersService,
+        {} as PairsService,
+        {} as StrategiesService,
+      );
     }
 
     // Un objet et non la chaîne nue : Nest enverrait une chaîne en text/html,
@@ -139,12 +144,36 @@ describe('InternalUsersController', () => {
       const controller = new InternalUsersController(
         usersService as unknown as UsersService,
         {} as PairsService,
+        {} as StrategiesService,
       );
 
       await expect(controller.deleteByWallet('0xabc')).rejects.toThrow(
         ForbiddenException,
       );
       expect(usersService.deleteByWallet).not.toHaveBeenCalled();
+    });
+
+    // Un compte supprimé ne laisse ni paires ni bibliothèque orphelines, que plus
+    // aucun jeton n'atteindrait mais que les collections garderaient.
+    it('should remove the pairs and the strategy library of the account it deletes', async () => {
+      process.env.NODE_ENV = 'development';
+      const usersService = {
+        findOneByWallet: jest.fn().mockResolvedValue({ _id: 'u42' }),
+        deleteByWallet: jest.fn().mockResolvedValue({ deletedCount: 1 }),
+      };
+      const pairsService = { removeAllOf: jest.fn().mockResolvedValue(2) };
+      const strategiesService = { removeAllOf: jest.fn().mockResolvedValue(3) };
+      const controller = new InternalUsersController(
+        usersService as unknown as UsersService,
+        pairsService as unknown as PairsService,
+        strategiesService as unknown as StrategiesService,
+      );
+
+      await controller.deleteByWallet('0xabc');
+
+      expect(pairsService.removeAllOf).toHaveBeenCalledWith('u42');
+      expect(strategiesService.removeAllOf).toHaveBeenCalledWith('u42');
+      expect(usersService.deleteByWallet).toHaveBeenCalledWith('0xabc');
     });
   });
 });

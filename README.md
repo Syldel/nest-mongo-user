@@ -33,6 +33,7 @@ Create a .env file in the root directory:
 ```
 PORT=3000
 MONGO_URI=mongodb+srv://mongo-user-dev:<password>@<cluster host>/nest-mongo-user-dev?retryWrites=true&w=majority
+STRATEGIES_DATABASE=strategies-dev
 JWT_USER_SECRET=<64 hex characters>
 JWT_SERVICE_SECRET=<64 hex characters, another one>
 JWT_EXPIRES_IN=1h
@@ -45,6 +46,13 @@ JWT_EXPIRES_IN=1h
 | production (Dokku)                | `test`                 | the production one                                |
 | local development (`.env`)        | `nest-mongo-user-dev`  | `mongo-user-dev`, `readWrite` on that database only |
 | e2e tests (`npm run test:e2e`)    | `nest-mongo-user-test`, in memory | —                                      |
+
+The strategy library has a database of its own (since 2026-12-01), opened with the same `MONGO_URI` under
+the name `STRATEGIES_DATABASE`: `strategies-dev` in development, `strategies` in production,
+`strategies-test` in the e2e tests. The service refuses to start without it, on the accounts' database, or
+outside the same `-dev`/`-test` rule. The Atlas user needs `readWrite` on it too (`mongo-user-dev` on
+`strategies-dev`). ⚠️ The production user's rights on `strategies` are not checked yet: check them before
+deploying.
 
 The production `MONGO_URI` names no database, so the driver opens `test`: that **is** the production
 database. Until 2026-11-27 the local `.env` used the production URI, and the e2e tests created and
@@ -166,6 +174,30 @@ every pair write is refused with `409 PAIRS_NOT_MIGRATED`. ⚠️ That fallback 
 
 In production, in this order: deploy the service, run the migration with the production URI (see "Which
 database"), then ship the app. An older app build fails loudly on `410` at its first save.
+
+### Strategy library (since 2026-12-01)
+
+The user's strategies, stored by the app and synchronised between devices (step 5b of
+`hyperliquid-mobile/docs/strategies/strategy-model.md`). The `strategies` module keeps its own database and
+imports nothing from the accounts but the auth guard, so that it can become a service of its own one day.
+
+| Route                                      | Body → answer                                             |
+| ------------------------------------------ | --------------------------------------------------------- |
+| `GET /strategies`                          | → every document of the account, deletion traces included |
+| `PUT /strategies/:id`                      | `{ document, expectedVersion }` → the stored document     |
+| `DELETE /strategies/:id?expectedVersion=n` | → the deletion trace                                      |
+
+- **One document per id, no history**: a write replaces the content, `version` only counts. `expectedVersion`
+  is `0` for a first write; any other value than the stored version answers `409 STALE_VERSION` with what the
+  account holds.
+- **A deletion marks the document** (`deletedAt`, content kept, next version) so the other device learns it.
+  Writing at the trace's version brings it back. Deleting a trace again at its version returns it unchanged.
+- **Traces are purged by MongoDB** 90 days after `deletedAt` (`STRATEGY_TRACE_RETENTION_DAYS`), through a TTL
+  index; live documents (`deletedAt: null`) are never touched. Measured in the e2e tests, not only declared.
+- The service checks the shape and size of a document only: a draft is accepted. What a strategy means belongs
+  to the bot. The contract is `strategy-library.ts` in `@syldel/trading-shared-types`.
+- Deleting an account (`DELETE /internal/users/by-wallet/:wallet`, outside production) removes its whole
+  library, traces included.
 
 ## 🛡️ Security Best Practices
 Type Safety: Custom AuthGuard and Request interfaces ensure no any types are used in sensitive authentication logic.

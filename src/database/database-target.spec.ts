@@ -2,6 +2,7 @@ import {
   databaseNameOf,
   MONGO_DEFAULT_DATABASE,
   requireDatabaseTarget,
+  requireStrategiesDatabase,
 } from './database-target';
 
 /**
@@ -118,6 +119,71 @@ describe('requireDatabaseTarget', () => {
         expect((error as Error).message).not.toContain('s3cr');
         expect((error as Error).message).not.toContain('cluster0');
       }
+    }
+  });
+});
+
+describe('requireStrategiesDatabase', () => {
+  it('lets development use its own library database', () => {
+    expect(
+      requireStrategiesDatabase(
+        'strategies-dev',
+        'nest-mongo-user-dev',
+        'development',
+      ),
+    ).toBe('strategies-dev');
+  });
+
+  it('lets the production use its library database', () => {
+    expect(requireStrategiesDatabase('strategies', 'test', 'production')).toBe(
+      'strategies',
+    );
+  });
+
+  // Un repli sur la base des comptes défairait la séparation sans le dire.
+  it('stops the service when the variable is missing, naming it', () => {
+    for (const missing of [undefined, '', '  ']) {
+      expect(() =>
+        requireStrategiesDatabase(
+          missing,
+          'nest-mongo-user-dev',
+          'development',
+        ),
+      ).toThrow(/STRATEGIES_DATABASE is not defined/);
+    }
+  });
+
+  it('refuses the database of the accounts', () => {
+    expect(() =>
+      requireStrategiesDatabase(
+        'nest-mongo-user-dev',
+        'nest-mongo-user-dev',
+        'development',
+      ),
+    ).toThrow(/the database of the accounts/);
+  });
+
+  it('refuses a production database outside production', () => {
+    expect(() =>
+      requireStrategiesDatabase(
+        'strategies',
+        'nest-mongo-user-dev',
+        'development',
+      ),
+    ).toThrow(/outside production/);
+  });
+
+  it('refuses a development database in production', () => {
+    expect(() =>
+      requireStrategiesDatabase('strategies-dev', 'test', 'production'),
+    ).toThrow(/from a production process/);
+  });
+
+  it('refuses what is not a database name', () => {
+    for (const name of ['strategies/dev', 'strategies.dev', 'a'.repeat(64)]) {
+      expect(() =>
+        requireStrategiesDatabase(name, 'nest-mongo-user-dev', 'development'),
+      ).toThrow(/is not a database name/);
     }
   });
 });

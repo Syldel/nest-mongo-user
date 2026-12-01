@@ -35,7 +35,7 @@
     "@nestjs/mongoose": "^11.0.4",
     "@nestjs/platform-express": "^11.2.8",
     "@syldel/crypto-utils": "^3.1.0",
-    "@syldel/trading-shared-types": "github:Syldel/trading-shared-types#v0.41.0",
+    "@syldel/trading-shared-types": "github:Syldel/trading-shared-types#v0.42.0",
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
@@ -91,6 +91,6 @@
   "allowScripts": {
     "unrs-resolver": false,
     "bcrypt": false,
-    "github:Syldel/trading-shared-types#4dac673ce7bc2380ebbd5990ff7a84f2216e2d9e": true
+    "github:Syldel/trading-shared-types#d9f1dd9f6240e5e5eae9f6c4f1054c023a2ec075": true
   }
 }

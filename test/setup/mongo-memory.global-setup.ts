@@ -21,5 +21,7 @@ export default async function globalSetup(): Promise<void> {
     replSet;
 
   process.env.MONGO_URI = replSet.getUri('nest-mongo-user-test');
+  // La bibliothèque, sur le même `mongod` en mémoire, dans sa propre base.
+  process.env.STRATEGIES_DATABASE = 'strategies-test';
   process.env.WEBHOOK_SYNC_TARGETS = '';
 }
