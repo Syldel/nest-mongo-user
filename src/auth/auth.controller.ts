@@ -17,6 +17,8 @@ import { PairsService, type AccountView } from '../pairs/pairs.service';
 import { RegisterDto, LoginDto, ChangePasswordDto } from './dto/auth.dto';
 import { AuthGuard } from './auth.guard';
 import { LoginThrottledFilter } from './login-throttle/login-throttled.filter';
+import { PermissionsService } from './permissions/permissions.service';
+import type { AccountProfile } from '@syldel/trading-shared-types';
 
 @Controller('auth')
 @UseFilters(LoginThrottledFilter)
@@ -25,6 +27,7 @@ export class AuthController {
     private authService: AuthService,
     private usersService: UsersService,
     private pairsService: PairsService,
+    private permissionsService: PermissionsService,
   ) {}
 
   @Post('register')
@@ -53,12 +56,25 @@ export class AuthController {
    * Le compte, ses paires assemblées dans `tradingSettings` sous la forme
    * d'avant l'étape 5a : les écrans de l'app qui lisent les paires ici ne
    * changent pas. Bot Strategies, qui les écrit, lit `GET /pairs`.
+   *
+   * Et ses droits (étape 5d, `AccountProfile`), pour que l'app n'offre un
+   * geste qu'à bon escient — jamais ses rôles, qui ne quittent pas le serveur.
+   * La route qui exige un droit le relit elle-même : ce qu'on rend ici
+   * n'autorise rien.
    */
   @UseGuards(AuthGuard)
   @Get('me')
-  async getProfile(@Req() req: Request): Promise<AccountView | null> {
+  async getProfile(
+    @Req() req: Request,
+  ): Promise<(AccountView & Pick<AccountProfile, 'permissions'>) | null> {
     const user = await this.usersService.findById(req.user!.id);
-    return user === null ? null : this.pairsService.viewOf(user);
+    if (user === null) return null;
+    const permissions = await this.permissionsService.permissionsOf(
+      req.user!.id,
+    );
+    // Supprimé entre les deux lectures : le compte n'existe plus.
+    if (permissions === null) return null;
+    return { ...(await this.pairsService.viewOf(user)), permissions };
   }
 
   /**

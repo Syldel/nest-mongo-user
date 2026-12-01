@@ -11,12 +11,14 @@ import {
   LoginThrottleSchema,
 } from './login-throttle/login-throttle.schema';
 import { LoginThrottleService } from './login-throttle/login-throttle.service';
+import { PermissionsModule } from './permissions/permissions.module';
 
 @Module({
   imports: [
     UserAuthModule,
     UsersModule,
     PairsModule,
+    PermissionsModule,
     MongooseModule.forFeature([
       { name: LoginThrottle.name, schema: LoginThrottleSchema },
     ]),

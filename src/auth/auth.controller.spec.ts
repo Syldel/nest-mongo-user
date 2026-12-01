@@ -6,6 +6,7 @@ import { PairsService } from '../pairs/pairs.service';
 import { AuthController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
+import { PermissionsService } from './permissions/permissions.service';
 
 /**
  * Les gardes posés sur une route. La méthode est lue par son descripteur et
@@ -49,6 +50,7 @@ describe('AuthController', () => {
       authService as unknown as AuthService,
       {} as UsersService,
       {} as PairsService,
+      {} as PermissionsService,
     );
 
     beforeEach(() => {
@@ -90,6 +92,7 @@ describe('AuthController', () => {
       authService as unknown as AuthService,
       {} as UsersService,
       {} as PairsService,
+      {} as PermissionsService,
     );
     const dto = {
       currentPassword: 'old-password',
@@ -109,6 +112,7 @@ describe('AuthController', () => {
       {} as AuthService,
       {} as UsersService,
       {} as PairsService,
+      {} as PermissionsService,
     );
 
     let thrown: unknown;

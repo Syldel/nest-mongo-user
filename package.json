@@ -24,6 +24,7 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
     "set:agent-key": "ts-node --files scripts/set-agent-key.ts",
+    "set:roles": "ts-node --files scripts/set-roles.ts",
     "unlock:login": "ts-node --files scripts/unlock-login.ts",
     "migrate:pairs": "ts-node --files scripts/migrate-pairs.ts"
   },
@@ -35,7 +36,7 @@
     "@nestjs/mongoose": "^11.0.4",
     "@nestjs/platform-express": "^11.2.8",
     "@syldel/crypto-utils": "^3.1.0",
-    "@syldel/trading-shared-types": "github:Syldel/trading-shared-types#v0.43.0",
+    "@syldel/trading-shared-types": "github:Syldel/trading-shared-types#v0.44.0",
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
@@ -91,6 +92,6 @@
   "allowScripts": {
     "unrs-resolver": false,
     "bcrypt": false,
-    "github:Syldel/trading-shared-types#978a08d7dc2f856432c802182e192ab207051980": true
+    "github:Syldel/trading-shared-types#5451e842d5d5be7f0fbaaee45c7d22886bd57885": true
   }
 }

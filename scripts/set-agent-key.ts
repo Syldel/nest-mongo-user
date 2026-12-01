@@ -1,15 +1,9 @@
 import { NestFactory } from '@nestjs/core';
-import { isValidObjectId } from 'mongoose';
 import { EthAddressUtil, JweUtil } from '@syldel/crypto-utils';
-import {
-  colors,
-  promptConfirm,
-  promptSelect,
-  promptText,
-} from '@syldel/micro-clack';
+import { colors, promptConfirm, promptText } from '@syldel/micro-clack';
 import { AppModule } from '../src/app.module';
 import { UsersService } from '../src/users/users.service';
-import { User } from '../src/users/user.schema';
+import { pickUser } from './pick-user';
 import { agentKeyContext } from '../src/users/agent-key';
 import {
   DASHBOARD_FORMAT_HINT,
@@ -24,7 +18,6 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function bootstrap() {
   const HEX64_REGEX = /^[a-fA-F0-9]{64}$/;
-  const ETH_ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
   const AGENT_KEY_REGEX = /^0x[a-fA-F0-9]{64}$/;
   // Le format que JweUtil accepte pour un identifiant de clé.
   const KID_REGEX = /^[a-z0-9-]{1,32}$/;
@@ -33,44 +26,7 @@ async function bootstrap() {
 
   const usersService = app.get(UsersService);
 
-  const targetId = await promptSelect(
-    'Choose id:',
-    [
-      { label: 'userId', value: 'userId' },
-      { label: 'walletAddress', value: 'walletAddress' },
-      { label: 'username', value: 'username' },
-    ],
-    4,
-  );
-
-  let user: User | null;
-  if (targetId === 'walletAddress') {
-    const walletAddress = await promptText('Enter wallet address', {
-      validate: (value) =>
-        ETH_ADDRESS_REGEX.test(value) ||
-        'Invalid wallet address. Must start with 0x and contain 40 hex characters.',
-    });
-    user = await usersService.findOneByWallet(walletAddress);
-  } else if (targetId === 'username') {
-    const USERNAME_REGEX = /^[a-zA-Z0-9_-]{3,20}$/;
-    const username = await promptText('Enter username', {
-      validate: (value) =>
-        USERNAME_REGEX.test(value) ||
-        'Username must be 3-20 characters long and contain only letters, numbers, "_" or "-".',
-    });
-    user = await usersService.findOneByUsername(username);
-  } else {
-    const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
-    const inputUserId = await promptText('Enter user id', {
-      validate: (value) =>
-        OBJECT_ID_REGEX.test(value) ||
-        'Invalid user id. Must be a 24-character hexadecimal string.',
-    });
-    if (!isValidObjectId(inputUserId)) {
-      throw new Error('Invalid user id. Must be a 24-character hex string.');
-    }
-    user = await usersService.findById(inputUserId);
-  }
+  const user = await pickUser(usersService);
 
   console.log('user:', user);
 

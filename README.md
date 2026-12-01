@@ -65,7 +65,7 @@ The service now checks the database before connecting (`src/database/database-ta
   with `-dev` or `-test`;
 - in production, it refuses a `-dev` or `-test` database.
 
-The maintenance scripts (`set:agent-key`, `unlock:login`) boot the same module, so they follow the same
+The maintenance scripts (`set:agent-key`, `set:roles`, `unlock:login`) boot the same module, so they follow the same
 rule. To run one against production on purpose, say so in the command, with the production URI:
 
 ```powershell
@@ -202,6 +202,28 @@ imports nothing from the accounts but the auth guard, so that it can become a se
   to the bot. The contract is `strategy-library.ts` in `@syldel/trading-shared-types`.
 - Deleting an account (`DELETE /internal/users/by-wallet/:wallet`, outside production) removes its whole
   library, traces included.
+
+### Roles and permissions (since 2026-12-01)
+
+Step 5d of `hyperliquid-mobile/docs/strategies/strategy-model.md`, "Publier : un rôle et des droits". An
+account carries **roles** (`User.roles`); what each role gives is written in the code
+(`src/auth/permissions/account-roles.ts`): `admin` → `strategy:publish`, `strategy:unpublish`.
+
+- **Only `npm run set:roles` writes roles**, never a route: it finds the account (id, wallet or username),
+  shows its roles and permissions, grants or revokes one, asks to confirm, and reads the result back.
+- **A route requires a permission, not a role**: `@RequirePermission('strategy:publish')`, with
+  `UserAuthModule` and `PermissionsModule` imported by the controller's module. A missing permission answers
+  `403 PERMISSION_REQUIRED` naming it (`PermissionRequiredBody`), and is logged with the account's name as
+  the database holds it.
+- ⚠️ **Roles are read from the database on every protected request, never from the token**:
+  `JWT_USER_SECRET` is shared with the gateway and the bot, which signs user tokens itself
+  ([docs/service-tokens.md](docs/service-tokens.md)), so a role written into a token could be forged. A
+  revoked role stops granting on the next request. Proven in `test/permissions.e2e-spec.ts`.
+- **Roles never leave the service** (`select: false`): `GET /auth/me` answers the `permissions` they give
+  (`AccountProfile` in `@syldel/trading-shared-types` 0.44.0), and `/internal/users` neither. An unknown
+  role in the database gives nothing and is logged.
+
+No route requires a permission yet: publishing (step 5e) will be the first.
 
 ## 🛡️ Security Best Practices
 Type Safety: Custom AuthGuard and Request interfaces ensure no any types are used in sensitive authentication logic.
