@@ -129,12 +129,14 @@ export class PairsService implements OnModuleInit {
     this.refuseIfNotMigrated(await this.readTradingSettings(owner));
 
     // La paire entière remplace la précédente : un champ facultatif absent
-    // du corps est retiré, pas conservé de la version d'avant.
+    // du corps est retiré, pas conservé de la version d'avant. Pour la
+    // provenance, c'est ce qui délie une paire de la bibliothèque (une
+    // stratégie codée choisie à la place).
     const update: UpdateQuery<Pair> = {
       $set: { ...this.storedFieldsOf(pair), storedAt: new Date() },
       $inc: { version: 1 },
     };
-    const absent = (['enabled', 'strategy'] as const).filter(
+    const absent = (['enabled', 'strategy', 'provenance'] as const).filter(
       (field) => pair[field] === undefined,
     );
     if (absent.length > 0) {
@@ -212,10 +214,14 @@ export class PairsService implements OnModuleInit {
         : ([strategy.name, strategy.shortname].find(
             (value): value is string => typeof value === 'string',
           ) ?? '?');
+    const provenance = deleted.provenance
+      ? `"${deleted.provenance.name}" ${deleted.provenance.strategyId} v${deleted.provenance.version}`
+      : 'none';
     this.logger.log(
       `Pair deleted: account ${owner}, ${deleted.exchange}/${deleted.name} ` +
         `${deleted.interval}, id ${deleted.pairId}, version ${deleted.version}, ` +
-        `enabled ${deleted.enabled === true}, strategy "${strategyName}".`,
+        `enabled ${deleted.enabled === true}, strategy "${strategyName}", ` +
+        `from library ${provenance}.`,
     );
   }
 
@@ -353,6 +359,10 @@ export class PairsService implements OnModuleInit {
     };
     if (pair.enabled !== undefined) fields.enabled = pair.enabled;
     if (pair.strategy !== undefined) fields.strategy = pair.strategy;
+    if (pair.provenance !== undefined) {
+      const { strategyId, version, name } = pair.provenance;
+      fields.provenance = { strategyId, version, name };
+    }
     return fields;
   }
 

@@ -145,6 +145,10 @@ too — is `exchange-pairs.ts` in `@syldel/trading-shared-types`.
 `GET /auth/me` and `GET /internal/users` still serve the pairs inside `tradingSettings.<exchange>.pairs`,
 in the exact `IExchangePair` shape: the bot did not change.
 
+A pair may carry the library document its strategy was taken from (`provenance`: `strategyId`, `version`,
+`name`, contract 0.43.0). `GET /pairs` returns it; `tradingSettings`, hence the bot, never does
+(`exchangePairOf`). A write without it unlinks the pair.
+
 **This service depends on `@syldel/trading-shared-types` for the account contract only.** Its catalogue
 and the validation of what a strategy means belong to the bot; `src/testing/shared-types-imports.spec.ts`
 lists the only values that may be imported.

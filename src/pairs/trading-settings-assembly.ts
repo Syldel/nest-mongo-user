@@ -1,5 +1,5 @@
 import {
-  pairDocumentOf,
+  exchangePairOf,
   type IExchange,
   type IExchangePair,
   type PairRecord,
@@ -19,7 +19,8 @@ export interface AssembledTradingSettings {
  *
  * - les réglages de chaque exchange (`enabled`), restés sur le compte ;
  * - les paires, dans la collection `pairs`, rendues dans la forme
- *   `IExchangePair` exacte (`pairDocumentOf`), dans l'ordre reçu.
+ *   `IExchangePair` exacte (`exchangePairOf`), dans l'ordre reçu — sans la
+ *   provenance, qui reste au compte et à l'app (`GET /pairs`).
  *
  * **Le repli** : tant qu'un compte n'a pas été migré, ses paires sont encore
  * dans `tradingSettings.<exchange>.pairs`. Elles sont alors rendues telles
@@ -87,7 +88,7 @@ export function assembleTradingSettings(
       entry = { pairs: [] };
       tradingSettings[record.exchange] = entry;
     }
-    entry.pairs.push(pairDocumentOf(record));
+    entry.pairs.push(exchangePairOf(record));
   }
 
   return { tradingSettings, warnings };
@@ -125,6 +126,12 @@ export function toPairRecord(stored: Pair): PairRecord {
   }
   if (stored.strategy !== undefined && stored.strategy !== null) {
     record.strategy = stored.strategy as PairRecord['strategy'];
+  }
+  // Recopiée champ à champ : rien d'autre qu'un sous-document lu pourrait
+  // porter n'atteint la réponse.
+  if (stored.provenance !== undefined && stored.provenance !== null) {
+    const { strategyId, version, name } = stored.provenance;
+    record.provenance = { strategyId, version, name };
   }
   return record;
 }

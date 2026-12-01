@@ -2,6 +2,27 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Schema as MongooseSchema } from 'mongoose';
 
 /**
+ * `PairProvenance` rangée : un sous-document sans `_id`, ses trois champs
+ * requis. `checkPairDocument` l'a contrôlée avant (motif de l'`id`, version
+ * entière ≥ 1, nom de la bibliothèque, aucune clé de trop) ; le schéma ne
+ * fait qu'échouer bruyamment sur ce qui lui aurait échappé.
+ */
+@Schema({ _id: false, versionKey: false, id: false })
+export class StoredPairProvenance {
+  @Prop({ required: true })
+  strategyId: string;
+
+  @Prop({ required: true })
+  version: number;
+
+  @Prop({ required: true })
+  name: string;
+}
+
+const StoredPairProvenanceSchema =
+  SchemaFactory.createForClass(StoredPairProvenance);
+
+/**
  * Une paire du compte, un document par paire (étape 5a,
  * `hyperliquid-mobile/docs/strategies/strategy-model.md`). Le contrat de
  * l'API est `PairRecord` (`@syldel/trading-shared-types`) ; ce document en
@@ -18,6 +39,9 @@ import { Schema as MongooseSchema } from 'mongoose';
  *   sans — une donnée de l'utilisateur réécrite sans qu'il le sache.
  * - **Aucun `timestamps`** : `storedAt` est la dernière écriture **acceptée**,
  *   posée par le service dans la même opération que la version.
+ * - **`provenance`** (étape 5c2, contrat 0.43.0) : le document de la
+ *   bibliothèque dont la stratégie a été tirée. Elle reste au compte et à
+ *   l'app ; le bot ne la reçoit pas (`exchangePairOf`).
  */
 @Schema({
   collection: 'pairs',
@@ -50,6 +74,9 @@ export class Pair {
   // Le contenu appartient au bot : rangé tel que l'app l'a écrit.
   @Prop({ type: MongooseSchema.Types.Mixed })
   strategy?: unknown;
+
+  @Prop({ type: StoredPairProvenanceSchema })
+  provenance?: StoredPairProvenance;
 
   @Prop({ required: true })
   version: number;

@@ -7,6 +7,7 @@ import { App } from 'supertest/types';
 import type {
   ExternalUser,
   PairDocument,
+  PairProvenance,
   PairRecord,
 } from '@syldel/trading-shared-types';
 import { AppModule } from './../src/app.module';
@@ -41,6 +42,20 @@ describe('Pairs (e2e)', () => {
       settings: {},
     },
   };
+
+  /** Le document de la bibliothèque dont la stratégie a été tirée (étape 5c2). */
+  const PROVENANCE: PairProvenance = {
+    strategyId: 'st_3f6c2a9e-8b1d-4c7e-9a2f-5d8e1b0c4a7f',
+    version: 4,
+    name: 'Basic HMA 9X21',
+  };
+
+  /** Le document tel que Mongo le range, sans passer par le schéma. */
+  async function storedPair(pairId: string): Promise<Record<string, unknown>> {
+    const raw = await pairModel.collection.findOne({ pairId });
+    if (raw === null) throw new Error(`No stored pair ${pairId}`);
+    return raw;
+  }
 
   let counter = 0;
   /**
@@ -129,6 +144,51 @@ describe('Pairs (e2e)', () => {
       expect(record.createdAt).toBe(record.storedAt);
       // L'objet vide est revenu : rien de ce que l'utilisateur a écrit n'est réécrit.
       expect(record.strategy?.settings).toEqual({});
+    });
+
+    it('stores the library provenance of a pair, its three fields and nothing more', async () => {
+      const { token } = await account();
+      const record = await create(token, { ...PAIR, provenance: PROVENANCE });
+
+      expect(record.provenance).toEqual(PROVENANCE);
+      // Un sous-document sans `_id` : Mongoose en ajouterait un sans
+      // `_id: false`, et il partirait dans chaque réponse.
+      expect((await storedPair(record.id)).provenance).toEqual(PROVENANCE);
+
+      const listed = await server()
+        .get('/pairs')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      expect((listed.body as PairRecord[])[0].provenance).toEqual(PROVENANCE);
+    });
+
+    it('refuses a provenance that names no possible library document', async () => {
+      const { token } = await account();
+      const res = await server()
+        .post('/pairs')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          exchange: 'hyperliquid',
+          pair: {
+            ...PAIR,
+            provenance: { ...PROVENANCE, version: 0, extra: 1 },
+          },
+        })
+        .expect(400);
+
+      expect(res.body).toMatchObject({ code: 'INVALID_PAIR' });
+      expect(
+        (res.body as { issues: { code: string; field: string }[] }).issues,
+      ).toEqual([
+        expect.objectContaining({
+          code: 'UNKNOWN_FIELD',
+          field: 'pair.provenance.extra',
+        }),
+        expect.objectContaining({
+          code: 'INVALID_PROVENANCE',
+          field: 'pair.provenance.version',
+        }),
+      ]);
     });
 
     it('refuses a second pair of the same name on the exchange, and shows the one already there', async () => {
@@ -220,6 +280,41 @@ describe('Pairs (e2e)', () => {
 
       expect(res.body).not.toHaveProperty('enabled');
       expect(res.body).not.toHaveProperty('strategy');
+    });
+
+    // Choisir une stratégie codée délie la paire : l'app renvoie la paire
+    // sans provenance, et l'ancienne ne doit pas survivre à l'écriture.
+    it('unlinks a pair from the library when the new pair carries no provenance', async () => {
+      const { token } = await account();
+      const record = await create(token, { ...PAIR, provenance: PROVENANCE });
+
+      const res = await server()
+        .put(`/pairs/${record.id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ pair: PAIR, expectedVersion: 1 })
+        .expect(200);
+
+      expect(res.body).not.toHaveProperty('provenance');
+      expect(await storedPair(record.id)).not.toHaveProperty('provenance');
+    });
+
+    it('moves the provenance to the version applied', async () => {
+      const { token } = await account();
+      const record = await create(token, { ...PAIR, provenance: PROVENANCE });
+      const applied = {
+        ...PROVENANCE,
+        version: 5,
+        name: 'HMA 9X21, wider stop',
+      };
+
+      const res = await server()
+        .put(`/pairs/${record.id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ pair: { ...PAIR, provenance: applied }, expectedVersion: 1 })
+        .expect(200);
+
+      expect((res.body as PairRecord).provenance).toEqual(applied);
+      expect((await storedPair(record.id)).provenance).toEqual(applied);
     });
 
     it('refuses a stale version, and returns what the account holds', async () => {
@@ -428,6 +523,33 @@ describe('Pairs (e2e)', () => {
       expect(user?.tradingSettings).toEqual({
         hyperliquid: { enabled: true, pairs: [PAIR] },
       });
+    });
+  });
+
+  // La provenance sert l'app (`GET /pairs`) ; ni le bot ni l'ancien
+  // `tradingSettings` de `/auth/me` ne la reçoivent.
+  it('keeps the provenance from the bot and from /auth/me', async () => {
+    const { id, token } = await account();
+    await create(token, { ...PAIR, provenance: PROVENANCE });
+
+    const bot = await server()
+      .get('/internal/users')
+      .set(
+        'Authorization',
+        `Bearer ${generateServiceToken(process.env.JWT_SERVICE_SECRET!)}`,
+      )
+      .expect(200);
+    const user = (bot.body as ExternalUser[]).find((u) => u._id === id);
+    expect(user?.tradingSettings).toEqual({
+      hyperliquid: { enabled: true, pairs: [PAIR] },
+    });
+
+    const me = await server()
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect((me.body as ExternalUser).tradingSettings).toEqual({
+      hyperliquid: { enabled: true, pairs: [PAIR] },
     });
   });
 

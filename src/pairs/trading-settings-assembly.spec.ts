@@ -77,6 +77,26 @@ describe('assembleTradingSettings', () => {
     }
   });
 
+  // La provenance sert l'app ; le bot exécute la copie et ne doit pas
+  // recevoir de quoi la confondre avec le document de la bibliothèque.
+  it('never gives the bot the provenance of a pair', () => {
+    const { tradingSettings } = assembleTradingSettings(
+      { hyperliquid: { enabled: true } },
+      [
+        record({
+          provenance: {
+            strategyId: 'st_3f6c2a9e',
+            version: 4,
+            name: 'Basic HMA 9X21',
+          },
+        }),
+      ],
+    );
+    expect(tradingSettings.hyperliquid.pairs[0]).not.toHaveProperty(
+      'provenance',
+    );
+  });
+
   it('keeps the order it receives, which is the order of creation', () => {
     const { tradingSettings } = assembleTradingSettings({ hyperliquid: {} }, [
       record({ name: 'ETH' }),
@@ -211,6 +231,19 @@ describe('toPairRecord', () => {
   it('leaves absent optional fields absent, and keeps a disabled flag', () => {
     expect(toPairRecord(stored)).not.toHaveProperty('enabled');
     expect(toPairRecord(stored)).not.toHaveProperty('strategy');
+    expect(toPairRecord(stored)).not.toHaveProperty('provenance');
     expect(toPairRecord({ ...stored, enabled: false }).enabled).toBe(false);
+  });
+
+  it('returns the provenance as stored, its three fields and nothing else', () => {
+    const provenance = {
+      strategyId: 'st_3f6c2a9e',
+      version: 4,
+      name: 'Basic HMA 9X21',
+    };
+    const read = { ...provenance, _id: 'leaked' } as typeof provenance;
+    expect(toPairRecord({ ...stored, provenance: read }).provenance).toEqual(
+      provenance,
+    );
   });
 });
