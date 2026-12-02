@@ -15,7 +15,7 @@ import { StrategiesService } from './strategies.service';
 import {
   invalidPublishRequest,
   publishConflict,
-  staleStrategyVersion,
+  stalePublishSource,
   unknownPublishedStrategy,
 } from './strategy-errors';
 import { STRATEGIES_CONNECTION } from './strategy.schema';
@@ -93,7 +93,7 @@ export class MarketplaceService implements OnModuleInit {
       source.deletedAt !== null ||
       source.version !== version
     ) {
-      throw staleStrategyVersion(source);
+      throw stalePublishSource(version, source);
     }
 
     const latest = await this.latestOfSource(account.id, strategyId);

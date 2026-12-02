@@ -235,6 +235,28 @@ describe('Marketplace (e2e)', () => {
       const body = res.body as StrategyLibraryConflict;
       expect(body.code).toBe('STALE_VERSION');
       expect(body.current).toMatchObject({ version: second.version });
+      expect(body.message).toBe(
+        'Nothing published: the strategy changed since version 1, the account holds version 2. Review it before publishing.',
+      );
+    });
+
+    // Mesuré sur le service de développement le 2026-12-02 : ce cas répondait
+    // « The strategy changed elsewhere », un faux diagnostic.
+    it('says so when the requested version never existed', async () => {
+      const author = await admin();
+      const record = await store(author.token);
+
+      const res = await publish(author.token, {
+        ...publishOf(record),
+        version: 2,
+      }).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STALE_VERSION',
+        message:
+          'Nothing published: the account never held version 2 of this strategy, it holds version 1.',
+        current: { version: 1 },
+      });
     });
 
     it('refuses a deleted document', async () => {
@@ -251,6 +273,8 @@ describe('Marketplace (e2e)', () => {
 
       expect(res.body).toMatchObject({
         code: 'STALE_VERSION',
+        message:
+          'Nothing published: the strategy was deleted from your library (its trace is version 2).',
         current: { deletedAt: trace.deletedAt },
       });
     });
@@ -263,7 +287,12 @@ describe('Marketplace (e2e)', () => {
       const res = await publish(author.token, publishOf(record)).expect(409);
 
       expect(res.body).toEqual(
-        expect.objectContaining({ code: 'STALE_VERSION', current: null }),
+        expect.objectContaining({
+          code: 'STALE_VERSION',
+          message:
+            'Nothing published: your library on the account holds no strategy under this id.',
+          current: null,
+        }),
       );
       expect(
         await publishedModel.countDocuments({ sourceStrategyId: record.id }),

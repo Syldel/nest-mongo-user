@@ -47,6 +47,46 @@ export function staleStrategyVersion(
   return new ConflictException(body);
 }
 
+/**
+ * `409 STALE_VERSION` d'une publication : le corps de la bibliothèque
+ * (`StrategyLibraryConflict`, que l'app sait lire), avec un message propre à
+ * ce que la requête demandait.
+ *
+ * Le message de `staleStrategyVersion` supposait un document modifié
+ * ailleurs. Mesuré sur le service de développement le 2026-12-02 : publier une
+ * version 2 que le compte n'a jamais eue répondait « The strategy changed
+ * elsewhere: the account holds version 1 » — un faux diagnostic, alors que
+ * c'est la requête qui nommait une version inconnue.
+ */
+export function stalePublishSource(
+  requested: number,
+  current: StrategyLibraryRecord | null,
+): ConflictException {
+  const body: StrategyLibraryConflict = {
+    code: 'STALE_VERSION',
+    message: stalePublishMessage(requested, current),
+    current,
+  };
+  return new ConflictException(body);
+}
+
+/** Pure, testée : un message par cas, qui dit ce que le compte tient et ce qui n'est pas publié. */
+export function stalePublishMessage(
+  requested: number,
+  current: StrategyLibraryRecord | null,
+): string {
+  if (current === null) {
+    return 'Nothing published: your library on the account holds no strategy under this id.';
+  }
+  if (current.deletedAt !== null) {
+    return `Nothing published: the strategy was deleted from your library (its trace is version ${current.version}).`;
+  }
+  if (current.version > requested) {
+    return `Nothing published: the strategy changed since version ${requested}, the account holds version ${current.version}. Review it before publishing.`;
+  }
+  return `Nothing published: the account never held version ${requested} of this strategy, it holds version ${current.version}.`;
+}
+
 export function strategyLibraryFull(): ConflictException {
   const body: StrategyLibraryFull = {
     code: 'STRATEGY_LIBRARY_FULL',
