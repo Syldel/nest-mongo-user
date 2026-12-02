@@ -137,6 +137,17 @@ export class StrategiesService implements OnModuleInit {
     throw staleStrategyVersion(current);
   }
 
+  /**
+   * Ce que le compte tient pour ce document, trace comprise, ou `null` : la
+   * marketplace publie ce contenu-là, jamais celui d'une requête.
+   */
+  async currentRecord(
+    ownerId: string,
+    strategyId: string,
+  ): Promise<StrategyLibraryRecord | null> {
+    return this.findRecord(this.requireOwner(ownerId), strategyId);
+  }
+
   /** Retire toute la bibliothèque d'un compte, traces comprises : la suppression d'un utilisateur. */
   async removeAllOf(ownerId: string): Promise<number> {
     const result = await this.strategyModel.deleteMany({ ownerId }).exec();
@@ -192,11 +203,13 @@ export class StrategiesService implements OnModuleInit {
       },
       $inc: { version: 1 },
     };
-    // Le document entier remplace le précédent : une description retirée
-    // dans l'app est retirée ici, pas conservée de la version d'avant.
-    if (document.description === undefined) {
-      update.$unset = { description: '' };
-    }
+    // Le document entier remplace le précédent : une description ou une
+    // origine retirée dans l'app est retirée ici, pas conservée de la version
+    // d'avant.
+    const unset: Record<string, ''> = {};
+    if (document.description === undefined) unset.description = '';
+    if (document.forkedFrom === undefined) unset.forkedFrom = '';
+    if (Object.keys(unset).length > 0) update.$unset = unset;
 
     const updated = await this.strategyModel
       .findOneAndUpdate(

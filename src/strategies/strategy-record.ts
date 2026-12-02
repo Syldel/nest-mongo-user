@@ -6,9 +6,10 @@ import type {
 import type { Strategy } from './strategy.schema';
 
 /**
- * Le document rangé, rendu sous la forme du contrat. `description` n'apparaît
- * que si elle a été écrite : un champ absent à l'écriture reste absent à la
- * lecture, pour que l'app relise ce qu'elle a envoyé.
+ * Le document rangé, rendu sous la forme du contrat. `description` et
+ * `forkedFrom` n'apparaissent que s'ils ont été écrits : un champ absent à
+ * l'écriture reste absent à la lecture, pour que l'app relise ce qu'elle a
+ * envoyé.
  */
 export function toStrategyRecord(stored: Strategy): StrategyLibraryRecord {
   const record: StrategyLibraryRecord = {
@@ -25,6 +26,13 @@ export function toStrategyRecord(stored: Strategy): StrategyLibraryRecord {
   if (stored.description !== undefined && stored.description !== null) {
     record.description = stored.description;
   }
+  // Champ par champ : un sous-document Mongoose rendu tel quel porterait ses
+  // propriétés internes, et un champ ajouté au schéma sortirait sans être
+  // passé par le contrat.
+  if (stored.forkedFrom !== undefined && stored.forkedFrom !== null) {
+    const { publishedId, version, name, author } = stored.forkedFrom;
+    record.forkedFrom = { publishedId, version, name, author };
+  }
   return record;
 }
 
@@ -34,14 +42,8 @@ export function toStrategyRecord(stored: Strategy): StrategyLibraryRecord {
  */
 export function storedFieldsOf(
   document: StrategyLibraryDocument,
-): Pick<
-  Strategy,
-  'name' | 'block' | 'createdAt' | 'updatedAt' | 'schemaVersion'
-> & { description?: string } {
-  const fields: Pick<
-    Strategy,
-    'name' | 'block' | 'createdAt' | 'updatedAt' | 'schemaVersion'
-  > & { description?: string } = {
+): StoredFields {
+  const fields: StoredFields = {
     name: document.name,
     block: document.block,
     createdAt: document.createdAt,
@@ -51,8 +53,18 @@ export function storedFieldsOf(
   if (document.description !== undefined) {
     fields.description = document.description;
   }
+  if (document.forkedFrom !== undefined) {
+    const { publishedId, version, name, author } = document.forkedFrom;
+    fields.forkedFrom = { publishedId, version, name, author };
+  }
   return fields;
 }
+
+type StoredFields = Pick<
+  Strategy,
+  'name' | 'block' | 'createdAt' | 'updatedAt' | 'schemaVersion'
+> &
+  Partial<Pick<Strategy, 'description' | 'forkedFrom'>>;
 
 /**
  * Le paramètre `expectedVersion` d'une suppression, arrivé en chaîne :

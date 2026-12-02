@@ -10,6 +10,7 @@ import { InternalUsersController } from './internal-users.controller';
 import { UsersService } from './users.service';
 import { PairsService } from '../pairs/pairs.service';
 import { StrategiesService } from '../strategies/strategies.service';
+import { MarketplaceService } from '../strategies/marketplace.service';
 
 /**
  * Ce que `@ServiceAccess` a posé sur une route : le garde d'authentification
@@ -70,6 +71,7 @@ describe('InternalUsersController', () => {
         usersService,
         {} as PairsService,
         {} as StrategiesService,
+        {} as MarketplaceService,
       );
     }
 
@@ -145,6 +147,7 @@ describe('InternalUsersController', () => {
         usersService as unknown as UsersService,
         {} as PairsService,
         {} as StrategiesService,
+        {} as MarketplaceService,
       );
 
       await expect(controller.deleteByWallet('0xabc')).rejects.toThrow(
@@ -153,9 +156,10 @@ describe('InternalUsersController', () => {
       expect(usersService.deleteByWallet).not.toHaveBeenCalled();
     });
 
-    // Un compte supprimé ne laisse ni paires ni bibliothèque orphelines, que plus
-    // aucun jeton n'atteindrait mais que les collections garderaient.
-    it('should remove the pairs and the strategy library of the account it deletes', async () => {
+    // Un compte supprimé ne laisse ni paires, ni bibliothèque, ni publications
+    // orphelines, que plus aucun jeton n'atteindrait mais que les collections
+    // garderaient.
+    it('should remove the pairs, the strategy library and the publications of the account it deletes', async () => {
       process.env.NODE_ENV = 'development';
       const usersService = {
         findOneByWallet: jest.fn().mockResolvedValue({ _id: 'u42' }),
@@ -163,16 +167,21 @@ describe('InternalUsersController', () => {
       };
       const pairsService = { removeAllOf: jest.fn().mockResolvedValue(2) };
       const strategiesService = { removeAllOf: jest.fn().mockResolvedValue(3) };
+      const marketplaceService = {
+        removeAllOf: jest.fn().mockResolvedValue(1),
+      };
       const controller = new InternalUsersController(
         usersService as unknown as UsersService,
         pairsService as unknown as PairsService,
         strategiesService as unknown as StrategiesService,
+        marketplaceService as unknown as MarketplaceService,
       );
 
       await controller.deleteByWallet('0xabc');
 
       expect(pairsService.removeAllOf).toHaveBeenCalledWith('u42');
       expect(strategiesService.removeAllOf).toHaveBeenCalledWith('u42');
+      expect(marketplaceService.removeAllOf).toHaveBeenCalledWith('u42');
       expect(usersService.deleteByWallet).toHaveBeenCalledWith('0xabc');
     });
   });

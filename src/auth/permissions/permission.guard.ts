@@ -85,6 +85,9 @@ export class PermissionGuard implements CanActivate {
       );
       throw permissionRequired(required);
     }
+    // Pour la route : le nom relu en base, à écrire à la place de celui du
+    // jeton (l'auteur d'une stratégie publiée, par exemple).
+    request.account = { id: user.id, ...access };
     return true;
   }
 }

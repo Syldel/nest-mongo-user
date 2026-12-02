@@ -52,6 +52,12 @@ const ALLOWED_VALUE_IMPORTS: readonly string[] = [
   'checkStrategyLibraryWrite',
   'checkStrategyLibraryExpectedVersion',
   'STRATEGY_TRACE_RETENTION_DAYS',
+  // La marketplace (`strategy-marketplace.ts`), étape 5e, contrat 0.45.0 : la
+  // forme du corps de `POST /marketplace` et de l'identifiant d'une fiche.
+  // Rien du sens d'une stratégie — le verdict du bot est demandé par l'app.
+  'checkMarketplacePublish',
+  'isPublishedStrategyId',
+  'PUBLISHED_STRATEGY_ID_PATTERN',
 ];
 
 const IMPORT_RE =

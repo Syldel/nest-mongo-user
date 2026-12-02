@@ -84,6 +84,47 @@ describe('storedFieldsOf', () => {
   });
 });
 
+describe('the origin of a copy imported from the marketplace', () => {
+  const FORKED_FROM = {
+    publishedId: 'pub_5b0e7c1a-2f3d-4e8b-9a6c-1d2e3f4a5b6c',
+    version: 2,
+    name: 'Basic HMA 9X21',
+    author: 'rabby_01',
+  };
+
+  it('stores it and renders it back', () => {
+    const DOCUMENT: StrategyLibraryDocument = {
+      id: STORED.strategyId,
+      name: STORED.name,
+      block: STORED.block as StrategyLibraryDocument['block'],
+      createdAt: STORED.createdAt,
+      updatedAt: STORED.updatedAt,
+      schemaVersion: 2,
+      forkedFrom: FORKED_FROM,
+    };
+
+    expect(storedFieldsOf(DOCUMENT).forkedFrom).toEqual(FORKED_FROM);
+    expect(
+      toStrategyRecord({ ...STORED, forkedFrom: FORKED_FROM }).forkedFrom,
+    ).toEqual(FORKED_FROM);
+  });
+
+  it('leaves it out of a document written here', () => {
+    expect(toStrategyRecord(STORED)).not.toHaveProperty('forkedFrom');
+  });
+
+  // Champ par champ : un sous-document Mongoose porte ses propriétés internes,
+  // et un champ ajouté au schéma ne doit pas sortir sans passer par le contrat.
+  it('renders only the fields of the contract', () => {
+    const stored = {
+      ...STORED,
+      forkedFrom: { ...FORKED_FROM, _id: 'x', extra: true },
+    } as unknown as Strategy;
+
+    expect(toStrategyRecord(stored).forkedFrom).toEqual(FORKED_FROM);
+  });
+});
+
 describe('versionParamOf', () => {
   it('reads a query parameter made of digits only', () => {
     expect(versionParamOf('12')).toBe(12);

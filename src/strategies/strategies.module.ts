@@ -1,6 +1,13 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { UserAuthModule } from '../auth/user-auth.module';
+import { PermissionsModule } from '../auth/permissions/permissions.module';
+import { MarketplaceController } from './marketplace.controller';
+import { MarketplaceService } from './marketplace.service';
+import {
+  PublishedStrategyVersion,
+  PublishedStrategyVersionSchema,
+} from './published-strategy.schema';
 import {
   STRATEGIES_CONNECTION,
   Strategy,
@@ -17,20 +24,33 @@ import { StrategiesService } from './strategies.service';
  * - **sa propre base**, par la connexion `STRATEGIES_CONNECTION` ouverte dans
  *   `AppModule` ; le _watcher_ des comptes ne la voit pas, ce qui est voulu :
  *   une stratégie de la bibliothèque n'est pas exécutée ;
- * - **rien n'est importé du reste que le garde d'authentification** : ni
- *   modèle `User`, ni service des comptes. La dépendance va dans l'autre sens
- *   (la suppression d'un compte appelle `removeAllOf`).
+ * - **rien n'est importé du reste que l'authentification** : le garde du
+ *   jeton, et depuis la marketplace (étape 5e) les droits du compte, par
+ *   `PermissionsModule` — l'interface « ce compte a-t-il ce droit ? » que la
+ *   doc prévoyait, implémentée aujourd'hui par une lecture locale, demain par
+ *   un appel au service des comptes. Aucun service des comptes n'est appelé
+ *   d'ici ; la dépendance va dans l'autre sens (la suppression d'un compte
+ *   appelle `removeAllOf`) ;
+ * - **la marketplace** a sa collection, `published_strategies`, dans la même
+ *   base (`published-strategy.schema.ts`).
  */
 @Module({
   imports: [
     MongooseModule.forFeature(
-      [{ name: Strategy.name, schema: StrategySchema }],
+      [
+        { name: Strategy.name, schema: StrategySchema },
+        {
+          name: PublishedStrategyVersion.name,
+          schema: PublishedStrategyVersionSchema,
+        },
+      ],
       STRATEGIES_CONNECTION,
     ),
     UserAuthModule,
+    PermissionsModule,
   ],
-  controllers: [StrategiesController],
-  providers: [StrategiesService],
-  exports: [StrategiesService],
+  controllers: [StrategiesController, MarketplaceController],
+  providers: [StrategiesService, MarketplaceService],
+  exports: [StrategiesService, MarketplaceService],
 })
 export class StrategiesModule {}

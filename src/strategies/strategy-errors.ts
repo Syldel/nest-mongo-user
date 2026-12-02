@@ -1,6 +1,13 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   MAX_STRATEGY_LIBRARY_DOCUMENTS,
+  type MarketplacePublishConflict,
+  type MarketplaceRejection,
+  type UnknownPublishedStrategy,
   type StrategyLibraryConflict,
   type StrategyLibraryFull,
   type StrategyLibraryIssue,
@@ -47,4 +54,37 @@ export function strategyLibraryFull(): ConflictException {
     limit: MAX_STRATEGY_LIBRARY_DOCUMENTS,
   };
   return new ConflictException(body);
+}
+
+/** `400` : le corps de `POST /marketplace` ne passe pas `checkMarketplacePublish`. */
+export function invalidPublishRequest(
+  issues: StrategyLibraryIssue[],
+): BadRequestException {
+  const body: MarketplaceRejection = {
+    code: 'INVALID_PUBLISH_REQUEST',
+    message: issues.map((issue) => issue.message).join(' '),
+    issues,
+  };
+  return new BadRequestException(body);
+}
+
+/** `409` : une autre publication du même document est passée au même instant. */
+export function publishConflict(): ConflictException {
+  const body: MarketplacePublishConflict = {
+    code: 'PUBLISH_CONFLICT',
+    message:
+      'Another publication of this strategy went through at the same moment: nothing was published by this request. Send it again.',
+  };
+  return new ConflictException(body);
+}
+
+export function unknownPublishedStrategy(
+  publishedId: string,
+): NotFoundException {
+  const body: UnknownPublishedStrategy = {
+    code: 'UNKNOWN_PUBLISHED_STRATEGY',
+    message: `The marketplace has no strategy published under "${publishedId}".`,
+    publishedId,
+  };
+  return new NotFoundException(body);
 }

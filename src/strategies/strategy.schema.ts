@@ -1,6 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Schema as MongooseSchema } from 'mongoose';
-import { STRATEGY_TRACE_RETENTION_DAYS } from '@syldel/trading-shared-types';
+import {
+  STRATEGY_TRACE_RETENTION_DAYS,
+  type StrategyForkOrigin,
+} from '@syldel/trading-shared-types';
 
 /**
  * Le nom de la connexion du module `strategies`, ouverte sur sa propre base
@@ -8,6 +11,21 @@ import { STRATEGY_TRACE_RETENTION_DAYS } from '@syldel/trading-shared-types';
  * nomment : un modèle enregistré sans lui irait dans la base des comptes.
  */
 export const STRATEGIES_CONNECTION = 'strategies';
+
+/**
+ * La version publiée dont une copie est issue (`StrategyForkOrigin`, étape
+ * 5e). Un sous-schéma explicite, `_id: false`, chaque champ requis : un
+ * `forkedFrom` partiel est refusé à l'écriture au lieu d'être rangé à moitié.
+ */
+const StoredForkOriginSchema = new MongooseSchema(
+  {
+    publishedId: { type: String, required: true },
+    version: { type: Number, required: true },
+    name: { type: String, required: true },
+    author: { type: String, required: true },
+  },
+  { _id: false },
+);
 
 /**
  * Un document de la bibliothèque, un par (`ownerId`, `strategyId`), jamais
@@ -66,6 +84,9 @@ export class Strategy {
 
   @Prop({ type: Date, default: null })
   deletedAt: Date | null;
+
+  @Prop({ type: StoredForkOriginSchema, required: false })
+  forkedFrom?: StrategyForkOrigin;
 }
 
 export const StrategySchema = SchemaFactory.createForClass(Strategy);

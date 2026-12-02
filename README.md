@@ -203,6 +203,30 @@ imports nothing from the accounts but the auth guard, so that it can become a se
 - Deleting an account (`DELETE /internal/users/by-wallet/:wallet`, outside production) removes its whole
   library, traces included.
 
+### Marketplace (since 2026-12-02)
+
+Step 5e of `hyperliquid-mobile/docs/strategies/strategy-model.md`. Published strategies live in their own collection,
+`published_strategies`, in the `strategies` database: one frozen document per published version. The contract is
+`strategy-marketplace.ts` in `@syldel/trading-shared-types` (0.45.0).
+
+| Route                              | Permission           | Body → answer                                                |
+| ---------------------------------- | -------------------- | ------------------------------------------------------------ |
+| `GET /marketplace`                 | any signed-in user   | → the latest version of every published listing              |
+| `POST /marketplace`                | `strategy:publish`   | `{ strategyId, version, description }` → the version published |
+| `DELETE /marketplace/:publishedId` | `strategy:unpublish` | → the latest version, unpublished                            |
+
+- **The account publishes what it stores**: the body names a document of the publisher's library and the version the
+  app read; the content copied is the one stored at that version. Another version, a deleted or unknown document:
+  `409 STALE_VERSION` with what the account holds. The description is required.
+- **One listing per source document** (`pub_…`), versions numbered 1, 2, 3. Sending the same publication again returns
+  the existing version (`200`). Two publications at the same instant are told apart by a unique index
+  (`409 PUBLISH_CONFLICT` when they copied different content).
+- The author is the account name as the database holds it, never the token's. The source document is shown to its
+  author only.
+- Unpublishing marks the listing and erases nothing; publishing again reactivates it with a new version. Deleting an
+  account removes its publications; copies others imported stay theirs.
+- No anonymous route: the service that keeps the agent keys opens nothing public.
+
 ### Roles and permissions (since 2026-12-01)
 
 Step 5d of `hyperliquid-mobile/docs/strategies/strategy-model.md`, "Publier : un rôle et des droits". An
@@ -223,7 +247,7 @@ account carries **roles** (`User.roles`); what each role gives is written in the
   (`AccountProfile` in `@syldel/trading-shared-types` 0.44.0), and `/internal/users` neither. An unknown
   role in the database gives nothing and is logged.
 
-No route requires a permission yet: publishing (step 5e) will be the first.
+The marketplace routes (step 5e) are the first to require one.
 
 ## 🛡️ Security Best Practices
 Type Safety: Custom AuthGuard and Request interfaces ensure no any types are used in sensitive authentication logic.
