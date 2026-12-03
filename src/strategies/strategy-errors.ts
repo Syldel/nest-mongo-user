@@ -5,8 +5,11 @@ import {
 } from '@nestjs/common';
 import {
   MAX_STRATEGY_LIBRARY_DOCUMENTS,
+  type MarketplaceImportRejection,
   type MarketplacePublishConflict,
   type MarketplaceRejection,
+  type PublishedStrategy,
+  type StalePublishedVersion,
   type UnknownPublishedStrategy,
   type StrategyLibraryConflict,
   type StrategyLibraryFull,
@@ -116,6 +119,77 @@ export function publishConflict(): ConflictException {
       'Another publication of this strategy went through at the same moment: nothing was published by this request. Send it again.',
   };
   return new ConflictException(body);
+}
+
+/** `400` : le corps de `POST /marketplace/:publishedId/import` ne passe pas `checkMarketplaceImport`. */
+export function invalidImportRequest(
+  issues: StrategyLibraryIssue[],
+): BadRequestException {
+  const body: MarketplaceImportRejection = {
+    code: 'INVALID_IMPORT_REQUEST',
+    message: issues.map((issue) => issue.message).join(' '),
+    issues,
+  };
+  return new BadRequestException(body);
+}
+
+/**
+ * `409 STALE_VERSION` d'un import : le compte range déjà autre chose sous l'`id`
+ * que la copie devait prendre. Le corps de la bibliothèque, que l'app sait lire,
+ * avec un message propre à l'import — celui de `staleStrategyVersion` parlerait
+ * d'un document modifié ailleurs, ce qui n'est pas le cas.
+ */
+export function staleImportTarget(
+  current: StrategyLibraryRecord | null,
+): ConflictException {
+  const body: StrategyLibraryConflict = {
+    code: 'STALE_VERSION',
+    message: staleImportMessage(current),
+    current,
+  };
+  return new ConflictException(body);
+}
+
+/** Pure, testée : un message par cas, qui dit ce que le compte range sous cet `id`. */
+export function staleImportMessage(
+  current: StrategyLibraryRecord | null,
+): string {
+  if (current === null) {
+    return 'Nothing imported: another request took this id at the same moment. Send the import again.';
+  }
+  if (current.deletedAt !== null) {
+    return `Nothing imported: your library holds the deletion trace of a strategy under this id (version ${current.version}). Import under a new id.`;
+  }
+  if (current.forkedFrom !== undefined) {
+    return `Nothing imported: your library already holds, under this id, a copy of ${current.forkedFrom.publishedId} version ${current.forkedFrom.version}.`;
+  }
+  return `Nothing imported: your library already holds another strategy under this id, "${current.name}".`;
+}
+
+/**
+ * `409 STALE_PUBLISHED_VERSION` : la dernière version de la fiche n'est pas
+ * celle que l'app montrait. `current` est celle que la marketplace montre.
+ */
+export function stalePublishedVersion(
+  requested: number,
+  current: PublishedStrategy,
+): ConflictException {
+  const body: StalePublishedVersion = {
+    code: 'STALE_PUBLISHED_VERSION',
+    message: stalePublishedVersionMessage(requested, current),
+    current,
+  };
+  return new ConflictException(body);
+}
+
+/** Pure, testée : la fiche a avancé, ou la requête nomme une version qu'elle n'a pas. */
+export function stalePublishedVersionMessage(
+  requested: number,
+  current: PublishedStrategy,
+): string {
+  return current.version > requested
+    ? `Nothing imported: ${current.publishedId} moved on to version ${current.version} since version ${requested}. Review it before importing.`
+    : `Nothing imported: ${current.publishedId} has no version ${requested}, its latest is version ${current.version}.`;
 }
 
 export function unknownPublishedStrategy(

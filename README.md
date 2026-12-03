@@ -194,11 +194,12 @@ imports nothing from the accounts but the auth guard, so that it can become a se
 - **One document per id, no history**: a write replaces the content, `version` only counts. `expectedVersion`
   is `0` for a first write; any other value than the stored version answers `409 STALE_VERSION` with what the
   account holds.
-- **`forkedFrom`, the origin of a copy imported from the marketplace, is immutable** (contract 0.46.0): set when
-  the copy is created, kept when a write omits it. A write that changes it, or adds one to a document stored
-  without, answers `400 INVALID_STRATEGY_DOCUMENT` with `FORKED_FROM_IMMUTABLE`, naming the stored origin; a stale
-  version answers `409` first. The check is part of the single Mongo write. Measured on 2026-12-02 against
-  0.45.0: an app that did not know the field lost it on every edit.
+- **`forkedFrom`, the origin of a copy imported from the marketplace, is set by the account only** (contracts
+  0.46.0 and 0.47.0): when it imports (see Marketplace), never through `PUT`. A new document that carries one, a
+  write that changes it, or one that adds it to a document stored without, answers `400 INVALID_STRATEGY_DOCUMENT`
+  with `FORKED_FROM_SET_BY_ACCOUNT`, naming the stored origin; a write that omits it keeps it; a stale version
+  answers `409` first. The check is part of the single Mongo write. Measured on 2026-12-02 against 0.45.0: an app
+  that did not know the field lost it on every edit.
 - **A deletion marks the document** (`deletedAt`, content kept, next version) so the other device learns it.
   Writing at the trace's version brings it back. Deleting a trace again at its version returns it unchanged.
 - **Traces are purged by MongoDB** 90 days after `deletedAt` (`STRATEGY_TRACE_RETENTION_DAYS`), through a TTL
@@ -219,6 +220,7 @@ Step 5e of `hyperliquid-mobile/docs/strategies/strategy-model.md`. Published str
 | `GET /marketplace`                 | any signed-in user   | → the latest version of every published listing              |
 | `POST /marketplace`                | `strategy:publish`   | `{ strategyId, version, description }` → the version published |
 | `DELETE /marketplace/:publishedId` | `strategy:unpublish` | → the latest version, unpublished                            |
+| `POST /marketplace/:publishedId/import` | any signed-in user | `{ id, version }` → the copy stored in the importer's library |
 
 - **The account publishes what it stores**: the body names a document of the publisher's library and the version the
   app read; the content copied is the one stored at that version. Another version, a deleted or unknown document:
@@ -230,6 +232,12 @@ Step 5e of `hyperliquid-mobile/docs/strategies/strategy-model.md`. Published str
   author only.
 - Unpublishing marks the listing and erases nothing; publishing again reactivates it with a new version. Deleting an
   account removes its publications; copies others imported stay theirs.
+- **The account imports what it publishes** (contract 0.47.0): an import names the listing, the version the app shows
+  and the id the copy takes. The account copies the published content into the importer's library at version 1 and
+  sets the copy's origin (`forkedFrom`) itself. Only the latest version of a published listing: an older one answers
+  `409 STALE_PUBLISHED_VERSION` with the listing as shown now, an unpublished or unknown listing `404`. The id is the
+  idempotency key: the same import sent again answers `200` with the copy, edited since or not, even if the listing
+  moved on; an id holding anything else answers `409 STALE_VERSION`.
 - No anonymous route: the service that keeps the agent keys opens nothing public.
 
 ### Roles and permissions (since 2026-12-01)

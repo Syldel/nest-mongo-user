@@ -5,6 +5,7 @@ import type { Model } from 'mongoose';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import {
+  MAX_STRATEGY_LIBRARY_DOCUMENTS,
   PUBLISHED_STRATEGY_ID_PATTERN,
   type MarketplacePublish,
   type PublishedStrategy,
@@ -554,14 +555,480 @@ describe('Marketplace (e2e)', () => {
     });
   });
 
-  describe('a copy imported from the marketplace', () => {
-    const forkedFrom = {
-      publishedId: 'pub_5b0e7c1a-2f3d-4e8b-9a6c-1d2e3f4a5b6c',
-      version: 2,
-      name: 'Basic HMA 9X21',
-      author: 'rabby_01',
-    };
+  const importCopy = (token: string, publishedId: string, body: object) =>
+    server()
+      .post(`/marketplace/${publishedId}/import`)
+      .set(auth(token))
+      .send(body);
 
+  const strategyModel = () =>
+    app.get<Model<unknown>>(getModelToken('Strategy', STRATEGIES_CONNECTION));
+
+  /** Ce que le compte range sous cet `id`, relu par la liste. */
+  const stored = async (token: string, id: string) =>
+    (
+      (await server().get('/strategies').set(auth(token)).expect(200))
+        .body as StrategyLibraryRecord[]
+    ).find((record) => record.id === id);
+
+  /** Une fiche publiée par un auteur qui a le droit, à sa version 1. */
+  async function listing() {
+    const author = await admin();
+    const record = await store(author.token);
+    const published = (
+      await publish(author.token, publishOf(record)).expect(201)
+    ).body as PublishedStrategy;
+    return { author, record, published };
+  }
+
+  /** La fiche passe à la version 2 : l'auteur modifie son document et le republie. */
+  async function republish(
+    author: { token: string },
+    record: StrategyLibraryRecord,
+  ): Promise<PublishedStrategy> {
+    const edited = await store(
+      author.token,
+      documentOf({ id: record.id, name: 'Basic HMA 9X21 v2' }),
+      record.version,
+    );
+    return (await publish(author.token, publishOf(edited)).expect(201))
+      .body as PublishedStrategy;
+  }
+
+  /** Une copie importée par un compte sans aucun droit, et l'origine attendue. */
+  async function importedCopy() {
+    const source = await listing();
+    const user = await account();
+    const id = nextId();
+    const copy = (
+      await importCopy(user.token, source.published.publishedId, {
+        id,
+        version: source.published.version,
+      }).expect(201)
+    ).body as StrategyLibraryRecord;
+    const forkedFrom = {
+      publishedId: source.published.publishedId,
+      version: source.published.version,
+      name: source.published.name,
+      author: source.author.username,
+    };
+    return { ...source, user, copy, forkedFrom };
+  }
+
+  describe('importing a published strategy', () => {
+    // L'importateur n'a aucun rôle : importer n'exige pas de droit.
+    it('copies the latest published version into the library, with the origin the account sets', async () => {
+      const { author, published } = await listing();
+      const user = await account();
+      const id = nextId();
+      const before = Date.now();
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id,
+        version: 1,
+      }).expect(201);
+
+      const copy = res.body as StrategyLibraryRecord;
+      expect(copy).toMatchObject({
+        id,
+        version: 1,
+        name: published.name,
+        description: published.description,
+        block: published.block,
+        schemaVersion: published.schemaVersion,
+        deletedAt: null,
+        // L'auteur est le nom que la base range, pas celui du jeton (`testuser`).
+        forkedFrom: {
+          publishedId: published.publishedId,
+          version: 1,
+          name: published.name,
+          author: author.username,
+        },
+      });
+      expect(copy.createdAt).toBeGreaterThanOrEqual(before);
+      expect(copy.updatedAt).toBe(copy.createdAt);
+      expect(await stored(user.token, id)).toEqual(copy);
+    });
+
+    it('logs the import, naming the listing and the copy', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log');
+      const { author, published } = await listing();
+      const user = await account();
+      const id = nextId();
+
+      await importCopy(user.token, published.publishedId, {
+        id,
+        version: 1,
+      }).expect(201);
+
+      expect(log).toHaveBeenCalledWith(
+        `Strategy imported: account ${user.id}, ${published.publishedId} version 1 ` +
+          `"Basic HMA 9X21" by ${author.username}, as ${id}.`,
+      );
+      log.mockRestore();
+    });
+
+    it('refuses an anonymous request', async () => {
+      const { published } = await listing();
+
+      await server()
+        .post(`/marketplace/${published.publishedId}/import`)
+        .send({ id: nextId(), version: 1 })
+        .expect(401);
+    });
+
+    it('answers an import sent again with the copy already made', async () => {
+      const { user, copy, published } = await importedCopy();
+
+      const again = await importCopy(user.token, published.publishedId, {
+        id: copy.id,
+        version: 1,
+      }).expect(200);
+
+      expect(again.body).toEqual(copy);
+      const all = (await server().get('/strategies').set(auth(user.token)))
+        .body as StrategyLibraryRecord[];
+      expect(all.filter((record) => record.id === copy.id)).toHaveLength(1);
+    });
+
+    it('answers an import sent again after the copy was edited with the copy as it is', async () => {
+      const { user, copy, published } = await importedCopy();
+      const renamed = await store(
+        user.token,
+        documentOf({ id: copy.id, name: 'Mine now' }),
+        1,
+      );
+
+      const again = await importCopy(user.token, published.publishedId, {
+        id: copy.id,
+        version: 1,
+      }).expect(200);
+
+      expect(again.body).toEqual(renamed);
+    });
+
+    // Le rejeu est jugé avant la fiche : la même requête reçoit la même réponse.
+    it('answers an import sent again after the listing moved on with the copy already made', async () => {
+      const { author, record, user, copy, published } = await importedCopy();
+      await republish(author, record);
+
+      const again = await importCopy(user.token, published.publishedId, {
+        id: copy.id,
+        version: 1,
+      }).expect(200);
+
+      expect(again.body).toEqual(copy);
+    });
+
+    it('refuses an older version of the listing, returning the one it shows now', async () => {
+      const { author, record, published } = await listing();
+      await republish(author, record);
+      const user = await account();
+      const id = nextId();
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id,
+        version: 1,
+      }).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STALE_PUBLISHED_VERSION',
+        current: {
+          publishedId: published.publishedId,
+          version: 2,
+          name: 'Basic HMA 9X21 v2',
+        },
+      });
+      // La source d'une fiche ne se montre qu'à son auteur.
+      expect(res.body).not.toHaveProperty('current.source');
+      expect(await stored(user.token, id)).toBeUndefined();
+    });
+
+    it('refuses a version the listing never had', async () => {
+      const { published } = await listing();
+      const user = await account();
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id: nextId(),
+        version: 4,
+      }).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STALE_PUBLISHED_VERSION',
+        message: `Nothing imported: ${published.publishedId} has no version 4, its latest is version 1.`,
+      });
+    });
+
+    it('refuses an unpublished listing', async () => {
+      const { author, published } = await listing();
+      await unpublish(author.token, published.publishedId).expect(200);
+      const user = await account();
+      const id = nextId();
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id,
+        version: 1,
+      }).expect(404);
+
+      expect(res.body).toMatchObject({
+        code: 'UNKNOWN_PUBLISHED_STRATEGY',
+        publishedId: published.publishedId,
+      });
+      expect(await stored(user.token, id)).toBeUndefined();
+    });
+
+    it.each([
+      ['an unknown listing', 'pub_00000000-0000-4000-8000-000000000000'],
+      ['a malformed listing id', 'st_not-a-listing'],
+    ])('refuses %s', async (_label, publishedId) => {
+      const user = await account();
+
+      const res = await importCopy(user.token, publishedId, {
+        id: nextId(),
+        version: 1,
+      }).expect(404);
+
+      expect(res.body).toMatchObject({
+        code: 'UNKNOWN_PUBLISHED_STRATEGY',
+        publishedId,
+      });
+    });
+
+    // Le compte copie ce qu'il publie : le corps n'apporte ni contenu ni origine.
+    it('refuses a malformed body, naming each problem', async () => {
+      const { published } = await listing();
+      const user = await account();
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id: '',
+        version: 0,
+        block: {},
+      }).expect(400);
+
+      expect(res.body).toMatchObject({
+        code: 'INVALID_IMPORT_REQUEST',
+        issues: [
+          { code: 'UNKNOWN_FIELD', field: 'block' },
+          { code: 'INVALID_ID', field: 'id' },
+          { code: 'INVALID_VERSION', field: 'version' },
+        ],
+      });
+    });
+
+    it('refuses an id the library already uses for another strategy, changing nothing', async () => {
+      const { published } = await listing();
+      const user = await account();
+      const mine = await store(user.token);
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id: mine.id,
+        version: 1,
+      }).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STALE_VERSION',
+        message: `Nothing imported: your library already holds another strategy under this id, "Basic HMA 9X21".`,
+        current: { id: mine.id, version: 1 },
+      });
+      expect(await stored(user.token, mine.id)).toEqual(mine);
+    });
+
+    it('refuses an id held by the deletion trace of the copy', async () => {
+      const { user, copy, published } = await importedCopy();
+      await server()
+        .delete(`/strategies/${copy.id}?expectedVersion=1`)
+        .set(auth(user.token))
+        .expect(200);
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id: copy.id,
+        version: 1,
+      }).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STALE_VERSION',
+        current: {
+          id: copy.id,
+          version: 2,
+          deletedAt: expect.any(String) as string,
+        },
+      });
+    });
+
+    it('refuses an id holding a copy of another version of the listing', async () => {
+      const { author, record, user, copy, published } = await importedCopy();
+      await republish(author, record);
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id: copy.id,
+        version: 2,
+      }).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STALE_VERSION',
+        message: `Nothing imported: your library already holds, under this id, a copy of ${published.publishedId} version 1.`,
+      });
+    });
+
+    it('refuses an id holding a copy of another listing at the same version', async () => {
+      const { user, copy, published } = await importedCopy();
+      const other = await listing();
+
+      const res = await importCopy(user.token, other.published.publishedId, {
+        id: copy.id,
+        version: 1,
+      }).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STALE_VERSION',
+        message: `Nothing imported: your library already holds, under this id, a copy of ${published.publishedId} version 1.`,
+      });
+    });
+
+    // Ce qui est publié est passé par la bibliothèque : une version hors
+    // contrat ne peut venir que d'une écriture faite à la main en base. Le
+    // compte échoue au lieu de ranger une copie que l'app refuserait.
+    it('fails loudly on a published version outside the library contract, storing nothing', async () => {
+      const author = await admin();
+      const publishedId = `pub_${'0'.repeat(8)}-0000-4000-8000-${counter.toString(16).padStart(12, '0')}`;
+      await publishedModel.collection.insertOne({
+        publishedId,
+        version: 1,
+        authorId: author.id,
+        author: author.username,
+        sourceStrategyId: nextId(),
+        sourceVersion: 1,
+        name: 'x'.repeat(200),
+        description: 'Written by hand in the database.',
+        block: { exitBehavior: 'STRATEGY_SIGNAL' },
+        schemaVersion: 2,
+        publishedAt: new Date(),
+        unpublishedAt: null,
+      });
+      const user = await account();
+      const id = nextId();
+
+      await importCopy(user.token, publishedId, { id, version: 1 }).expect(500);
+
+      expect(await stored(user.token, id)).toBeUndefined();
+    });
+
+    it('refuses an import into a full library, storing nothing', async () => {
+      const { published } = await listing();
+      const user = await account();
+      const now = new Date();
+      await strategyModel().collection.insertMany(
+        Array.from({ length: MAX_STRATEGY_LIBRARY_DOCUMENTS }, (_, index) => ({
+          ownerId: user.id,
+          strategyId: `st_full-${index}`,
+          name: 'Filler',
+          block: {},
+          createdAt: 0,
+          updatedAt: 0,
+          schemaVersion: 2,
+          version: 1,
+          storedAt: now,
+          deletedAt: null,
+        })),
+      );
+      const id = nextId();
+
+      const res = await importCopy(user.token, published.publishedId, {
+        id,
+        version: 1,
+      }).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STRATEGY_LIBRARY_FULL',
+        limit: MAX_STRATEGY_LIBRARY_DOCUMENTS,
+      });
+      expect(await stored(user.token, id)).toBeUndefined();
+    });
+
+    /**
+     * Deux imports sous le même `id` au même instant. Comme pour la
+     * publication, la course est **provoquée** : un document est inséré sous
+     * cet `id` juste avant l'insertion du service, sur le vrai index unique.
+     */
+    async function racedBy(competitor: (id: string) => object) {
+      const { published, author } = await listing();
+      const user = await account();
+      const id = nextId();
+      const model = strategyModel();
+      const create = model.create.bind(model) as unknown as (
+        doc: object,
+      ) => Promise<unknown>;
+      const spy = jest.spyOn(model, 'create').mockImplementationOnce((async (
+        doc: object,
+      ) => {
+        await model.collection.insertOne({
+          ...(doc as Record<string, unknown>),
+          ...competitor(id),
+        });
+        return create(doc);
+      }) as never);
+      try {
+        const res = await importCopy(user.token, published.publishedId, {
+          id,
+          version: 1,
+        });
+        return { res, id, user, published, author };
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    it('answers the second of two simultaneous imports with the copy the first made', async () => {
+      const { res, id, user } = await racedBy(() => ({}));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ id, version: 1 });
+      const all = (await server().get('/strategies').set(auth(user.token)))
+        .body as StrategyLibraryRecord[];
+      expect(all.filter((record) => record.id === id)).toHaveLength(1);
+    });
+
+    it('refuses an import whose id another strategy took at the same moment', async () => {
+      const { res } = await racedBy(() => ({
+        name: 'Written by the phone',
+        forkedFrom: undefined,
+      }));
+
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({
+        code: 'STALE_VERSION',
+        current: { name: 'Written by the phone' },
+      });
+      expect(res.body).not.toHaveProperty('current.forkedFrom');
+    });
+
+    it('keeps the copies others imported when the author account is deleted', async () => {
+      const { author, user, copy, forkedFrom } = await importedCopy();
+
+      await server()
+        .delete(`/internal/users/by-wallet/${author.wallet}`)
+        .set(
+          auth(
+            generateServiceToken(process.env.JWT_SERVICE_SECRET!, [
+              'users:write',
+            ]),
+          ),
+        )
+        .expect(200);
+
+      expect(await stored(user.token, copy.id)).toMatchObject({
+        version: 1,
+        forkedFrom,
+      });
+    });
+  });
+
+  /**
+   * L'origine d'une copie, que seul le compte écrit (contrats 0.46.0 et
+   * 0.47.0) : gardée quand une écriture l'omet, jamais posée ni changée par un
+   * client.
+   */
+  describe('the origin of a copy', () => {
     const write = (
       token: string,
       document: StrategyLibraryDocument,
@@ -572,25 +1039,28 @@ describe('Marketplace (e2e)', () => {
         .set(auth(token))
         .send({ document, expectedVersion });
 
-    /** Ce que le compte range pour ce document, relu par la liste. */
-    const stored = async (token: string, id: string) =>
-      (
-        (await server().get('/strategies').set(auth(token)).expect(200))
-          .body as StrategyLibraryRecord[]
-      ).find((record) => record.id === id);
-
-    it('records the published version a copy comes from', async () => {
+    // Mesuré le 2026-12-03 : un compte qui prenait l'origine du client rangeait
+    // celle d'une fiche dépubliée. Même une origine vraie ne passe pas par `PUT`.
+    it('is refused in a new document, even when it names a real listing', async () => {
+      const { forkedFrom } = await importedCopy();
       const user = await account();
-      const copy = await store(user.token, documentOf({ forkedFrom }));
+      const document = documentOf({ forkedFrom });
 
-      expect(copy.forkedFrom).toEqual(forkedFrom);
+      const res = await write(user.token, document, 0).expect(400);
+
+      expect(res.body).toMatchObject({
+        code: 'INVALID_STRATEGY_DOCUMENT',
+        issues: [
+          { code: 'FORKED_FROM_SET_BY_ACCOUNT', field: 'document.forkedFrom' },
+        ],
+      });
+      expect(await stored(user.token, document.id)).toBeUndefined();
     });
 
     // Une app qui ne connaît pas le champ le perdait à chaque édition
-    // (mesuré le 2026-12-02) : l'origine est immuable depuis le contrat 0.46.0.
-    it('keeps the origin when a write omits it', async () => {
-      const user = await account();
-      const copy = await store(user.token, documentOf({ forkedFrom }));
+    // (mesuré le 2026-12-02).
+    it('is kept when a write omits it', async () => {
+      const { user, copy, forkedFrom } = await importedCopy();
 
       const renamed = await store(
         user.token,
@@ -605,9 +1075,8 @@ describe('Marketplace (e2e)', () => {
       });
     });
 
-    it('accepts a write that sends the same origin, whatever the order of its keys', async () => {
-      const user = await account();
-      const copy = await store(user.token, documentOf({ forkedFrom }));
+    it('is accepted when a write sends it back, whatever the order of its keys', async () => {
+      const { user, copy, forkedFrom } = await importedCopy();
       const { author, name, version, publishedId } = forkedFrom;
 
       const rewritten = await store(
@@ -628,10 +1097,9 @@ describe('Marketplace (e2e)', () => {
       ['name', 'Basic HMA 9X21 v3'],
       ['author', 'someone_else'],
     ])(
-      'refuses to change the %s of the origin, and writes nothing',
+      'is never changed by a write: a new %s is refused, and nothing is written',
       async (field, value) => {
-        const user = await account();
-        const copy = await store(user.token, documentOf({ forkedFrom }));
+        const { user, copy, forkedFrom } = await importedCopy();
 
         const res = await write(
           user.token,
@@ -646,20 +1114,20 @@ describe('Marketplace (e2e)', () => {
         expect(res.body).toMatchObject({
           code: 'INVALID_STRATEGY_DOCUMENT',
           issues: [
-            { code: 'FORKED_FROM_IMMUTABLE', field: 'document.forkedFrom' },
+            {
+              code: 'FORKED_FROM_SET_BY_ACCOUNT',
+              field: 'document.forkedFrom',
+            },
           ],
         });
         // Le refus nomme l'origine rangée, celle que l'app doit renvoyer.
         expect(JSON.stringify(res.body)).toContain(forkedFrom.publishedId);
-        expect(await stored(user.token, copy.id)).toMatchObject({
-          version: 1,
-          name: 'Basic HMA 9X21',
-          forkedFrom,
-        });
+        expect(await stored(user.token, copy.id)).toEqual(copy);
       },
     );
 
-    it('refuses an origin added to a document stored without one', async () => {
+    it('is never added to a document stored without one', async () => {
+      const { forkedFrom } = await importedCopy();
       const user = await account();
       const original = await store(user.token);
 
@@ -671,19 +1139,16 @@ describe('Marketplace (e2e)', () => {
 
       expect(res.body).toMatchObject({
         issues: [
-          { code: 'FORKED_FROM_IMMUTABLE', field: 'document.forkedFrom' },
+          { code: 'FORKED_FROM_SET_BY_ACCOUNT', field: 'document.forkedFrom' },
         ],
       });
-      const after = await stored(user.token, original.id);
-      expect(after).toMatchObject({ version: 1 });
-      expect(after).not.toHaveProperty('forkedFrom');
+      expect(await stored(user.token, original.id)).toEqual(original);
     });
 
     // Une écriture à une version dépassée est d'abord un conflit : l'app relit,
     // et la relecture lui rend l'origine rangée.
-    it('answers a stale write with a conflict, even when its origin differs', async () => {
-      const user = await account();
-      const copy = await store(user.token, documentOf({ forkedFrom }));
+    it('does not hide a stale write, answered with a conflict that carries it', async () => {
+      const { user, copy, forkedFrom } = await importedCopy();
       await store(user.token, documentOf({ id: copy.id }), 1);
 
       const res = await write(
@@ -701,9 +1166,8 @@ describe('Marketplace (e2e)', () => {
       });
     });
 
-    it('keeps the origin when a deleted copy is written back to life', async () => {
-      const user = await account();
-      const copy = await store(user.token, documentOf({ forkedFrom }));
+    it('is kept when a deleted copy is written back to life', async () => {
+      const { user, copy, forkedFrom } = await importedCopy();
       await server()
         .delete(`/strategies/${copy.id}?expectedVersion=1`)
         .set(auth(user.token))
@@ -718,22 +1182,17 @@ describe('Marketplace (e2e)', () => {
       });
     });
 
-    it('refuses an origin that does not name a published version', async () => {
-      const user = await account();
-      const document = documentOf({
-        forkedFrom: {
-          publishedId: 'st_not-a-listing',
-          version: 1,
-          name: 'x',
-          author: 'y',
-        },
-      });
+    it('is refused malformed, naming the problem', async () => {
+      const { user, copy, forkedFrom } = await importedCopy();
 
-      const res = await server()
-        .put(`/strategies/${document.id}`)
-        .set(auth(user.token))
-        .send({ document, expectedVersion: 0 })
-        .expect(400);
+      const res = await write(
+        user.token,
+        documentOf({
+          id: copy.id,
+          forkedFrom: { ...forkedFrom, publishedId: 'st_not-a-listing' },
+        }),
+        1,
+      ).expect(400);
 
       expect(res.body).toMatchObject({
         issues: [{ code: 'INVALID_FORKED_FROM', field: 'document.forkedFrom' }],

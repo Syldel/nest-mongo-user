@@ -3,18 +3,26 @@ import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'crypto';
 import type { Model } from 'mongoose';
 import {
+  checkMarketplaceImport,
   checkMarketplacePublish,
+  checkStrategyLibraryDocument,
   isPublishedStrategyId,
+  type MarketplaceImport,
   type MarketplacePublish,
   type PublishedStrategy,
+  type StrategyBlock,
+  type StrategyLibraryRecord,
 } from '@syldel/trading-shared-types';
 import type { ActiveAccount } from '../auth/interfaces/active-account.interface';
 import { toPublishedStrategy } from './marketplace-record';
 import { PublishedStrategyVersion } from './published-strategy.schema';
 import { StrategiesService } from './strategies.service';
 import {
+  invalidImportRequest,
   invalidPublishRequest,
   publishConflict,
+  staleImportTarget,
+  stalePublishedVersion,
   stalePublishSource,
   unknownPublishedStrategy,
 } from './strategy-errors';
@@ -24,6 +32,13 @@ import { STRATEGIES_CONNECTION } from './strategy.schema';
 export interface PublishOutcome {
   published: PublishedStrategy;
   /** `false` : la dernière version publiée copiait déjà celle-ci, rendue telle quelle. */
+  created: boolean;
+}
+
+/** Ce que rend un import, et s'il a rangé une copie. */
+export interface ImportOutcome {
+  record: StrategyLibraryRecord;
+  /** `false` : le compte rangeait déjà cette copie sous cet `id`, rendue telle quelle. */
   created: boolean;
 }
 
@@ -39,6 +54,10 @@ export interface PublishOutcome {
  * Aucune transaction : une publication est **une seule insertion**, et les
  * deux index uniques (`published_version`, `source_version`) départagent deux
  * publications simultanées du même document.
+ *
+ * **Le compte importe ce qu'il publie** (contrat 0.47.0) : la copie rangée
+ * dans la bibliothèque de l'importateur est faite ici, du contenu publié, et
+ * son origine (`forkedFrom`) aussi — le seul endroit qui l'écrit.
  */
 @Injectable()
 export class MarketplaceService implements OnModuleInit {
@@ -139,6 +158,81 @@ export class MarketplaceService implements OnModuleInit {
   }
 
   /**
+   * `POST /marketplace/:publishedId/import` : range dans la bibliothèque du
+   * compte une copie de la dernière version d'une fiche publiée. Aucun droit :
+   * tout compte connecté lit la marketplace, et peut en importer.
+   */
+  async importCopy(
+    ownerId: string,
+    publishedId: string,
+    body: unknown,
+  ): Promise<ImportOutcome> {
+    const issues = checkMarketplaceImport(body);
+    if (issues.length > 0) throw invalidImportRequest(issues);
+    const { id, version } = body as MarketplaceImport;
+
+    // Le rejeu d'abord : une requête renvoyée après une coupure reçoit la même
+    // réponse, même si la fiche a bougé depuis.
+    const existing = await this.strategies.currentRecord(ownerId, id);
+    if (existing !== null)
+      return replayedImport(existing, publishedId, version);
+
+    if (!isPublishedStrategyId(publishedId)) {
+      throw unknownPublishedStrategy(publishedId);
+    }
+    const latest = await this.latestOf(publishedId);
+    if (latest === null || latest.unpublishedAt !== null) {
+      throw unknownPublishedStrategy(publishedId);
+    }
+    if (latest.version !== version) {
+      throw stalePublishedVersion(
+        version,
+        toPublishedStrategy(latest, ownerId),
+      );
+    }
+
+    const now = Date.now();
+    const copy = {
+      id,
+      name: latest.name,
+      description: latest.description,
+      block: latest.block as StrategyBlock,
+      createdAt: now,
+      updatedAt: now,
+      schemaVersion: latest.schemaVersion,
+      forkedFrom: {
+        publishedId,
+        version,
+        name: latest.name,
+        author: latest.author,
+      },
+    };
+    // Ce qui est publié est passé par la bibliothèque : une copie hors contrat
+    // est une incohérence du compte, qui échoue ici au lieu d'être rangée.
+    const problems = checkStrategyLibraryDocument(copy);
+    if (problems.length > 0) {
+      throw new Error(
+        `MarketplaceService: the copy of ${publishedId} version ${version} breaks the library contract: ` +
+          problems.map((problem) => problem.message).join(' '),
+      );
+    }
+
+    const record = await this.strategies.insertImported(ownerId, copy);
+    if (record === null) {
+      // Une autre requête a pris cet `id` entre la lecture et l'insertion.
+      const raced = await this.strategies.currentRecord(ownerId, id);
+      if (raced === null) throw staleImportTarget(null);
+      return replayedImport(raced, publishedId, version);
+    }
+
+    this.logger.log(
+      `Strategy imported: account ${ownerId}, ${publishedId} version ${version} ` +
+        `"${latest.name}" by ${latest.author}, as ${id}.`,
+    );
+    return { record, created: true };
+  }
+
+  /**
    * `DELETE /marketplace/:publishedId` : marque la fiche, n'efface rien. Une
    * fiche déjà dépubliée est rendue telle quelle.
    *
@@ -161,11 +255,7 @@ export class MarketplaceService implements OnModuleInit {
       )
       .exec();
 
-    const latest = await this.publishedModel
-      .findOne({ publishedId })
-      .sort({ version: -1 })
-      .lean<PublishedStrategyVersion>()
-      .exec();
+    const latest = await this.latestOf(publishedId);
     if (latest === null) throw unknownPublishedStrategy(publishedId);
 
     if (result.modifiedCount > 0) {
@@ -181,6 +271,17 @@ export class MarketplaceService implements OnModuleInit {
   async removeAllOf(authorId: string): Promise<number> {
     const result = await this.publishedModel.deleteMany({ authorId }).exec();
     return result.deletedCount;
+  }
+
+  /** La dernière version d'une fiche, publiée ou non. */
+  private latestOf(
+    publishedId: string,
+  ): Promise<PublishedStrategyVersion | null> {
+    return this.publishedModel
+      .findOne({ publishedId })
+      .sort({ version: -1 })
+      .lean<PublishedStrategyVersion>()
+      .exec();
   }
 
   private latestOfSource(
@@ -212,6 +313,26 @@ export class MarketplaceService implements OnModuleInit {
       created: false,
     };
   }
+}
+
+/**
+ * Le compte range déjà quelque chose sous l'`id` de la copie : le même import,
+ * rejoué — une copie vivante de cette version de cette fiche, rendue telle
+ * qu'elle est, modifiée depuis comprise —, ou un conflit qui dit quoi.
+ */
+function replayedImport(
+  current: StrategyLibraryRecord,
+  publishedId: string,
+  version: number,
+): ImportOutcome {
+  if (
+    current.deletedAt === null &&
+    current.forkedFrom?.publishedId === publishedId &&
+    current.forkedFrom.version === version
+  ) {
+    return { record: current, created: false };
+  }
+  throw staleImportTarget(current);
 }
 
 function isDuplicateKey(error: unknown): boolean {

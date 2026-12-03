@@ -61,6 +61,10 @@ const ALLOWED_VALUE_IMPORTS: readonly string[] = [
   'checkMarketplacePublish',
   'isPublishedStrategyId',
   'PUBLISHED_STRATEGY_ID_PATTERN',
+  // L'import (contrat 0.47.0) : la forme de son corps. Le compte y fait la
+  // copie et pose l'origine ; il contrôle la copie avec
+  // `checkStrategyLibraryDocument`, déjà admis plus haut.
+  'checkMarketplaceImport',
 ];
 
 const IMPORT_RE =

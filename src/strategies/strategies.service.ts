@@ -11,6 +11,8 @@ import {
   checkStrategyLibraryExpectedVersion,
   checkStrategyLibraryWrite,
   MAX_STRATEGY_LIBRARY_DOCUMENTS,
+  type StrategyForkOrigin,
+  type StrategyLibraryDocument,
   type StrategyLibraryRecord,
   type StrategyLibraryWrite,
 } from '@syldel/trading-shared-types';
@@ -149,6 +151,39 @@ export class StrategiesService implements OnModuleInit {
     return this.findRecord(this.requireOwner(ownerId), strategyId);
   }
 
+  /**
+   * Range la copie que la marketplace a faite (`POST /marketplace/:publishedId/import`), version
+   * 1 : le **seul** chemin qui écrit `forkedFrom` (contrat 0.47.0). Le document est construit et
+   * contrôlé par `MarketplaceService`, jamais reçu d'un client.
+   *
+   * Rend `null` si l'`id` est déjà pris — une autre requête passée entre la lecture de l'appelant
+   * et cette insertion : à lui de relire et de juger, rejeu ou conflit.
+   */
+  async insertImported(
+    ownerId: string,
+    document: StrategyLibraryDocument & { forkedFrom: StrategyForkOrigin },
+  ): Promise<StrategyLibraryRecord | null> {
+    const owner = this.requireOwner(ownerId);
+    // La même borne que `create`, traces comprises.
+    const count = await this.strategyModel.countDocuments({ ownerId: owner });
+    if (count >= MAX_STRATEGY_LIBRARY_DOCUMENTS) throw strategyLibraryFull();
+
+    try {
+      const created = await this.strategyModel.create({
+        ...storedFieldsOf(document),
+        strategyId: document.id,
+        ownerId: owner,
+        version: 1,
+        storedAt: new Date(),
+        deletedAt: null,
+      });
+      return toStrategyRecord(created.toObject<Strategy>());
+    } catch (error) {
+      if (!isDuplicateKey(error)) throw error;
+      return null;
+    }
+  }
+
   /** Retire toute la bibliothèque d'un compte, traces comprises : la suppression d'un utilisateur. */
   async removeAllOf(ownerId: string): Promise<number> {
     const result = await this.strategyModel.deleteMany({ ownerId }).exec();
@@ -196,9 +231,10 @@ export class StrategiesService implements OnModuleInit {
     document: StrategyLibraryWrite['document'],
     expectedVersion: number,
   ): Promise<StrategyLibraryRecord> {
-    // `forkedFrom` est immuable (contrat 0.46.0) : jamais réécrit ni retiré
-    // par un remplacement. Absent du corps, le compte garde le sien — une app
-    // qui ne connaît pas le champ le perdait (mesuré le 2026-12-02). Envoyé,
+    // `forkedFrom` n'est écrit que par le compte, à l'import (contrats 0.46.0
+    // et 0.47.0) : jamais réécrit ni retiré par un remplacement. Absent du
+    // corps, le compte garde le sien — une app qui ne connaît pas le champ le
+    // perdait (mesuré le 2026-12-02). Envoyé,
     // la condition plus bas garantit déjà qu'il égale celui rangé : retirer
     // ce `delete` ne fait tomber aucun test (mesuré le 2026-12-02). Gardé pour
     // que l'écriture ne dépende pas de cette condition pour ne pas le toucher.
