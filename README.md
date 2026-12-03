@@ -194,6 +194,11 @@ imports nothing from the accounts but the auth guard, so that it can become a se
 - **One document per id, no history**: a write replaces the content, `version` only counts. `expectedVersion`
   is `0` for a first write; any other value than the stored version answers `409 STALE_VERSION` with what the
   account holds.
+- **`forkedFrom`, the origin of a copy imported from the marketplace, is immutable** (contract 0.46.0): set when
+  the copy is created, kept when a write omits it. A write that changes it, or adds one to a document stored
+  without, answers `400 INVALID_STRATEGY_DOCUMENT` with `FORKED_FROM_IMMUTABLE`, naming the stored origin; a stale
+  version answers `409` first. The check is part of the single Mongo write. Measured on 2026-12-02 against
+  0.45.0: an app that did not know the field lost it on every edit.
 - **A deletion marks the document** (`deletedAt`, content kept, next version) so the other device learns it.
   Writing at the trace's version brings it back. Deleting a trace again at its version returns it unchanged.
 - **Traces are purged by MongoDB** 90 days after `deletedAt` (`STRATEGY_TRACE_RETENTION_DAYS`), through a TTL

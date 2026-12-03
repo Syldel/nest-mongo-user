@@ -555,21 +555,167 @@ describe('Marketplace (e2e)', () => {
   });
 
   describe('a copy imported from the marketplace', () => {
-    it('keeps the published version it comes from, and loses it when written without', async () => {
+    const forkedFrom = {
+      publishedId: 'pub_5b0e7c1a-2f3d-4e8b-9a6c-1d2e3f4a5b6c',
+      version: 2,
+      name: 'Basic HMA 9X21',
+      author: 'rabby_01',
+    };
+
+    const write = (
+      token: string,
+      document: StrategyLibraryDocument,
+      expectedVersion: number,
+    ) =>
+      server()
+        .put(`/strategies/${document.id}`)
+        .set(auth(token))
+        .send({ document, expectedVersion });
+
+    /** Ce que le compte range pour ce document, relu par la liste. */
+    const stored = async (token: string, id: string) =>
+      (
+        (await server().get('/strategies').set(auth(token)).expect(200))
+          .body as StrategyLibraryRecord[]
+      ).find((record) => record.id === id);
+
+    it('records the published version a copy comes from', async () => {
       const user = await account();
-      const forkedFrom = {
-        publishedId: 'pub_5b0e7c1a-2f3d-4e8b-9a6c-1d2e3f4a5b6c',
-        version: 2,
-        name: 'Basic HMA 9X21',
-        author: 'rabby_01',
-      };
       const copy = await store(user.token, documentOf({ forkedFrom }));
 
       expect(copy.forkedFrom).toEqual(forkedFrom);
+    });
 
-      // `documentOf` n'écrit pas d'origine : la même copie, réécrite sans.
-      const rewritten = await store(user.token, documentOf({ id: copy.id }), 1);
-      expect(rewritten).not.toHaveProperty('forkedFrom');
+    // Une app qui ne connaît pas le champ le perdait à chaque édition
+    // (mesuré le 2026-12-02) : l'origine est immuable depuis le contrat 0.46.0.
+    it('keeps the origin when a write omits it', async () => {
+      const user = await account();
+      const copy = await store(user.token, documentOf({ forkedFrom }));
+
+      const renamed = await store(
+        user.token,
+        documentOf({ id: copy.id, name: 'Basic HMA 9X21, renamed' }),
+        1,
+      );
+
+      expect(renamed).toMatchObject({
+        version: 2,
+        name: 'Basic HMA 9X21, renamed',
+        forkedFrom,
+      });
+    });
+
+    it('accepts a write that sends the same origin, whatever the order of its keys', async () => {
+      const user = await account();
+      const copy = await store(user.token, documentOf({ forkedFrom }));
+      const { author, name, version, publishedId } = forkedFrom;
+
+      const rewritten = await store(
+        user.token,
+        documentOf({
+          id: copy.id,
+          forkedFrom: { author, name, version, publishedId },
+        }),
+        1,
+      );
+
+      expect(rewritten).toMatchObject({ version: 2, forkedFrom });
+    });
+
+    it.each([
+      ['publishedId', 'pub_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'],
+      ['version', 3],
+      ['name', 'Basic HMA 9X21 v3'],
+      ['author', 'someone_else'],
+    ])(
+      'refuses to change the %s of the origin, and writes nothing',
+      async (field, value) => {
+        const user = await account();
+        const copy = await store(user.token, documentOf({ forkedFrom }));
+
+        const res = await write(
+          user.token,
+          documentOf({
+            id: copy.id,
+            name: 'Never stored',
+            forkedFrom: { ...forkedFrom, [field]: value },
+          }),
+          1,
+        ).expect(400);
+
+        expect(res.body).toMatchObject({
+          code: 'INVALID_STRATEGY_DOCUMENT',
+          issues: [
+            { code: 'FORKED_FROM_IMMUTABLE', field: 'document.forkedFrom' },
+          ],
+        });
+        // Le refus nomme l'origine rangée, celle que l'app doit renvoyer.
+        expect(JSON.stringify(res.body)).toContain(forkedFrom.publishedId);
+        expect(await stored(user.token, copy.id)).toMatchObject({
+          version: 1,
+          name: 'Basic HMA 9X21',
+          forkedFrom,
+        });
+      },
+    );
+
+    it('refuses an origin added to a document stored without one', async () => {
+      const user = await account();
+      const original = await store(user.token);
+
+      const res = await write(
+        user.token,
+        documentOf({ id: original.id, forkedFrom }),
+        1,
+      ).expect(400);
+
+      expect(res.body).toMatchObject({
+        issues: [
+          { code: 'FORKED_FROM_IMMUTABLE', field: 'document.forkedFrom' },
+        ],
+      });
+      const after = await stored(user.token, original.id);
+      expect(after).toMatchObject({ version: 1 });
+      expect(after).not.toHaveProperty('forkedFrom');
+    });
+
+    // Une écriture à une version dépassée est d'abord un conflit : l'app relit,
+    // et la relecture lui rend l'origine rangée.
+    it('answers a stale write with a conflict, even when its origin differs', async () => {
+      const user = await account();
+      const copy = await store(user.token, documentOf({ forkedFrom }));
+      await store(user.token, documentOf({ id: copy.id }), 1);
+
+      const res = await write(
+        user.token,
+        documentOf({
+          id: copy.id,
+          forkedFrom: { ...forkedFrom, version: 3 },
+        }),
+        1,
+      ).expect(409);
+
+      expect(res.body).toMatchObject({
+        code: 'STALE_VERSION',
+        current: { version: 2, forkedFrom },
+      });
+    });
+
+    it('keeps the origin when a deleted copy is written back to life', async () => {
+      const user = await account();
+      const copy = await store(user.token, documentOf({ forkedFrom }));
+      await server()
+        .delete(`/strategies/${copy.id}?expectedVersion=1`)
+        .set(auth(user.token))
+        .expect(200);
+
+      const revived = await store(user.token, documentOf({ id: copy.id }), 2);
+
+      expect(revived).toMatchObject({
+        version: 3,
+        deletedAt: null,
+        forkedFrom,
+      });
     });
 
     it('refuses an origin that does not name a published version', async () => {

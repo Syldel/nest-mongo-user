@@ -5,8 +5,9 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import type { Model, UpdateQuery } from 'mongoose';
+import type { Model, QueryFilter, UpdateQuery } from 'mongoose';
 import {
+  checkForkedFromChange,
   checkStrategyLibraryExpectedVersion,
   checkStrategyLibraryWrite,
   MAX_STRATEGY_LIBRARY_DOCUMENTS,
@@ -195,33 +196,61 @@ export class StrategiesService implements OnModuleInit {
     document: StrategyLibraryWrite['document'],
     expectedVersion: number,
   ): Promise<StrategyLibraryRecord> {
+    // `forkedFrom` est immuable (contrat 0.46.0) : jamais réécrit ni retiré
+    // par un remplacement. Absent du corps, le compte garde le sien — une app
+    // qui ne connaît pas le champ le perdait (mesuré le 2026-12-02). Envoyé,
+    // la condition plus bas garantit déjà qu'il égale celui rangé : retirer
+    // ce `delete` ne fait tomber aucun test (mesuré le 2026-12-02). Gardé pour
+    // que l'écriture ne dépende pas de cette condition pour ne pas le toucher.
+    const fields: Partial<ReturnType<typeof storedFieldsOf>> =
+      storedFieldsOf(document);
+    delete fields.forkedFrom;
     const update: UpdateQuery<Strategy> = {
-      $set: {
-        ...storedFieldsOf(document),
-        storedAt: new Date(),
-        deletedAt: null,
-      },
+      $set: { ...fields, storedAt: new Date(), deletedAt: null },
       $inc: { version: 1 },
     };
-    // Le document entier remplace le précédent : une description ou une
-    // origine retirée dans l'app est retirée ici, pas conservée de la version
-    // d'avant.
-    const unset: Record<string, ''> = {};
-    if (document.description === undefined) unset.description = '';
-    if (document.forkedFrom === undefined) unset.forkedFrom = '';
-    if (Object.keys(unset).length > 0) update.$unset = unset;
+    // Le reste du document remplace le précédent : une description retirée
+    // dans l'app est retirée ici, pas conservée de la version d'avant.
+    if (document.description === undefined) {
+      update.$unset = { description: '' };
+    }
+
+    // Une origine envoyée doit être celle que le compte range : la condition
+    // fait partie de l'écriture, pour qu'aucune autre ne passe entre une
+    // lecture et elle. Champ par champ, l'ordre des clés d'un sous-document
+    // comptant pour une égalité d'objet.
+    const filter: QueryFilter<Strategy> = {
+      ownerId: owner,
+      strategyId,
+      version: expectedVersion,
+    };
+    if (document.forkedFrom !== undefined) {
+      const { publishedId, version, name, author } = document.forkedFrom;
+      Object.assign(filter, {
+        'forkedFrom.publishedId': publishedId,
+        'forkedFrom.version': version,
+        'forkedFrom.name': name,
+        'forkedFrom.author': author,
+      });
+    }
 
     const updated = await this.strategyModel
-      .findOneAndUpdate(
-        { ownerId: owner, strategyId, version: expectedVersion },
-        update,
-        { returnDocument: 'after' },
-      )
+      .findOneAndUpdate(filter, update, { returnDocument: 'after' })
       .lean<Strategy>()
       .exec();
 
     if (updated === null) {
-      throw staleStrategyVersion(await this.findRecord(owner, strategyId));
+      const current = await this.findRecord(owner, strategyId);
+      // À la bonne version, seule l'origine a pu faire échouer la condition :
+      // `400` qui la nomme, et non un conflit qu'aucune relecture ne résoudrait.
+      if (current !== null && current.version === expectedVersion) {
+        const issues = checkForkedFromChange(
+          current.forkedFrom,
+          document.forkedFrom,
+        );
+        if (issues.length > 0) throw invalidStrategyDocument(issues);
+      }
+      throw staleStrategyVersion(current);
     }
     return toStrategyRecord(updated);
   }

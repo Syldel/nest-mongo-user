@@ -52,6 +52,9 @@ const ALLOWED_VALUE_IMPORTS: readonly string[] = [
   'checkStrategyLibraryWrite',
   'checkStrategyLibraryExpectedVersion',
   'STRATEGY_TRACE_RETENTION_DAYS',
+  // L'origine d'une copie est immuable (contrat 0.46.0) : le refus d'une
+  // écriture qui la change ou l'ajoute. Un fait sur le document, pas son sens.
+  'checkForkedFromChange',
   // La marketplace (`strategy-marketplace.ts`), étape 5e, contrat 0.45.0 : la
   // forme du corps de `POST /marketplace` et de l'identifiant d'une fiche.
   // Rien du sens d'une stratégie — le verdict du bot est demandé par l'app.
