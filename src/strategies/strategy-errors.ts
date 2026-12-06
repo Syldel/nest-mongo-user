@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import {
   MAX_STRATEGY_LIBRARY_DOCUMENTS,
+  type MarketplaceDescriptionRequired,
   type MarketplaceImportRejection,
   type MarketplacePublishConflict,
   type MarketplaceRejection,
@@ -109,6 +110,22 @@ export function invalidPublishRequest(
     issues,
   };
   return new BadRequestException(body);
+}
+
+/**
+ * `409` : le document n'a pas de description, et n'est donc pas publié. Pas un
+ * `400` : la requête est juste, c'est l'état du document qui l'empêche, et
+ * l'utilisateur le change lui-même.
+ */
+export function descriptionRequired(
+  source: Pick<StrategyLibraryRecord, 'id' | 'name'>,
+): ConflictException {
+  const body: MarketplaceDescriptionRequired = {
+    code: 'DESCRIPTION_REQUIRED',
+    message: `Nothing published: "${source.name}" has no description. Write what it does, then publish it.`,
+    strategyId: source.id,
+  };
+  return new ConflictException(body);
 }
 
 /** `409` : une autre publication du même document est passée au même instant. */

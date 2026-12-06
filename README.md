@@ -213,18 +213,21 @@ imports nothing from the accounts but the auth guard, so that it can become a se
 
 Step 5e of `hyperliquid-mobile/docs/strategies/strategy-model.md`. Published strategies live in their own collection,
 `published_strategies`, in the `strategies` database: one frozen document per published version. The contract is
-`strategy-marketplace.ts` in `@syldel/trading-shared-types` (0.45.0).
+`strategy-marketplace.ts` in `@syldel/trading-shared-types` (since 0.45.0).
 
 | Route                              | Permission           | Body → answer                                                |
 | ---------------------------------- | -------------------- | ------------------------------------------------------------ |
 | `GET /marketplace`                 | any signed-in user   | → the latest version of every published listing              |
-| `POST /marketplace`                | `strategy:publish`   | `{ strategyId, version, description }` → the version published |
+| `POST /marketplace`                | `strategy:publish`   | `{ strategyId, version }` → the version published             |
 | `DELETE /marketplace/:publishedId` | `strategy:unpublish` | → the latest version, unpublished                            |
 | `POST /marketplace/:publishedId/import` | any signed-in user | `{ id, version }` → the copy stored in the importer's library |
 
 - **The account publishes what it stores**: the body names a document of the publisher's library and the version the
   app read; the content copied is the one stored at that version. Another version, a deleted or unknown document:
-  `409 STALE_VERSION` with what the account holds. The description is required.
+  `409 STALE_VERSION` with what the account holds.
+- **The published description is the document's own** (contract 0.48.0). A document without one, or with a blank one,
+  is not published: `409 DESCRIPTION_REQUIRED`. A body that still carries a description is refused (`400`), never
+  ignored.
 - **One listing per source document** (`pub_…`), versions numbered 1, 2, 3. Sending the same publication again returns
   the existing version (`200`). Two publications at the same instant are told apart by a unique index
   (`409 PUBLISH_CONFLICT` when they copied different content).

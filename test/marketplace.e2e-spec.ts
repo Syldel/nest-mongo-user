@@ -42,6 +42,7 @@ describe('Marketplace (e2e)', () => {
     return {
       id: nextId(),
       name: 'Basic HMA 9X21',
+      description: 'Long when the HMA 9 crosses above the HMA 21.',
       block: {
         exitBehavior: 'STRATEGY_SIGNAL',
         long: { signals: { enabled: true, entry: {} as never } },
@@ -65,7 +66,9 @@ describe('Marketplace (e2e)', () => {
     username: string;
   }> {
     counter += 1;
-    const wallet = `0x${counter.toString(16).padStart(40, 'c')}`;
+    // Le compteur à largeur fixe d'abord : complété de `c` directement, le
+    // compte 193 (`c1`) reprenait le wallet du compte 1.
+    const wallet = `0x${counter.toString(16).padStart(8, '0').padStart(40, 'c')}`;
     const username = `market-e2e-${counter}`;
     const now = new Date();
     const { insertedId } = await userModel.collection.insertOne({
@@ -106,13 +109,9 @@ describe('Marketplace (e2e)', () => {
   const publish = (token: string, body: Partial<MarketplacePublish> | object) =>
     server().post('/marketplace').set(auth(token)).send(body);
 
-  const publishOf = (
-    record: StrategyLibraryRecord,
-    description = 'Long when the HMA 9 crosses above the HMA 21.',
-  ): MarketplacePublish => ({
+  const publishOf = (record: StrategyLibraryRecord): MarketplacePublish => ({
     strategyId: record.id,
     version: record.version,
-    description,
   });
 
   const unpublish = (token: string, publishedId: string) =>
@@ -205,18 +204,80 @@ describe('Marketplace (e2e)', () => {
       });
     });
 
-    it('refuses a strategy without a description', async () => {
+    // Une app d'avant 0.48.0 l'envoie encore : refusée, au lieu de publier un
+    // autre texte que celui qu'elle montre.
+    it('refuses a body that carries a description, and publishes nothing', async () => {
       const author = await admin();
       const record = await store(author.token);
 
       const res = await publish(author.token, {
-        strategyId: record.id,
-        version: record.version,
+        ...publishOf(record),
+        description: 'Another text.',
       }).expect(400);
 
       expect(res.body).toMatchObject({
         code: 'INVALID_PUBLISH_REQUEST',
-        issues: [{ code: 'INVALID_DESCRIPTION', field: 'description' }],
+        issues: [{ code: 'UNKNOWN_FIELD', field: 'description' }],
+      });
+      expect(await publishedModel.countDocuments({ authorId: author.id })).toBe(
+        0,
+      );
+    });
+
+    it.each([
+      ['no description', undefined],
+      ['a blank description', ' \n '],
+    ])(
+      'refuses a document with %s, and publishes nothing',
+      async (_label, description) => {
+        const author = await admin();
+        const record = await store(author.token, documentOf({ description }));
+
+        const res = await publish(author.token, publishOf(record)).expect(409);
+
+        expect(res.body).toEqual({
+          code: 'DESCRIPTION_REQUIRED',
+          message:
+            'Nothing published: "Basic HMA 9X21" has no description. Write what it does, then publish it.',
+          strategyId: record.id,
+        });
+        expect(
+          await publishedModel.countDocuments({ authorId: author.id }),
+        ).toBe(0);
+      },
+    );
+
+    // Le compte ne réécrit rien de ce que l'utilisateur a saisi.
+    it('publishes the description exactly as the document holds it', async () => {
+      const author = await admin();
+      const description = ' Buys a breakout.\nSells at the stop. ';
+      const record = await store(author.token, documentOf({ description }));
+
+      const res = await publish(author.token, publishOf(record)).expect(201);
+
+      expect((res.body as PublishedStrategy).description).toBe(description);
+    });
+
+    // Avant 0.48.0, republier la même version avec un autre texte rendait
+    // l'ancien sans le dire. Changer la description change le document, donc
+    // sa version : la fiche en reçoit une nouvelle.
+    it('publishes a changed description as a new version of the listing', async () => {
+      const author = await admin();
+      const record = await store(author.token);
+      const first = (await publish(author.token, publishOf(record)).expect(201))
+        .body as PublishedStrategy;
+      const edited = await store(
+        author.token,
+        documentOf({ id: record.id, description: 'A clearer text.' }),
+        record.version,
+      );
+
+      const res = await publish(author.token, publishOf(edited)).expect(201);
+
+      expect(res.body).toMatchObject({
+        publishedId: first.publishedId,
+        version: 2,
+        description: 'A clearer text.',
       });
     });
 

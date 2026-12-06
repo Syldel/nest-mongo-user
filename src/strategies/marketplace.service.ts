@@ -6,6 +6,7 @@ import {
   checkMarketplaceImport,
   checkMarketplacePublish,
   checkStrategyLibraryDocument,
+  hasPublishableDescription,
   isPublishedStrategyId,
   type MarketplaceImport,
   type MarketplacePublish,
@@ -18,6 +19,7 @@ import { toPublishedStrategy } from './marketplace-record';
 import { PublishedStrategyVersion } from './published-strategy.schema';
 import { StrategiesService } from './strategies.service';
 import {
+  descriptionRequired,
   invalidImportRequest,
   invalidPublishRequest,
   publishConflict,
@@ -49,7 +51,8 @@ export interface ImportOutcome {
  * **Le compte publie ce qu'il range** : la requête nomme un document de la
  * bibliothèque et sa version, et le contenu copié est celui que le compte
  * tient à cette version, lu en une seule requête avec elle. Ce que l'app
- * aurait pu envoyer n'entre jamais dans la marketplace.
+ * aurait pu envoyer n'entre jamais dans la marketplace, description comprise
+ * depuis le contrat 0.48.0 : un document sans description n'est pas publié.
  *
  * Aucune transaction : une publication est **une seule insertion**, et les
  * deux index uniques (`published_version`, `source_version`) départagent deux
@@ -104,7 +107,7 @@ export class MarketplaceService implements OnModuleInit {
   ): Promise<PublishOutcome> {
     const issues = checkMarketplacePublish(body);
     if (issues.length > 0) throw invalidPublishRequest(issues);
-    const { strategyId, version, description } = body as MarketplacePublish;
+    const { strategyId, version } = body as MarketplacePublish;
 
     const source = await this.strategies.currentRecord(account.id, strategyId);
     if (
@@ -113,6 +116,9 @@ export class MarketplaceService implements OnModuleInit {
       source.version !== version
     ) {
       throw stalePublishSource(version, source);
+    }
+    if (!hasPublishableDescription(source)) {
+      throw descriptionRequired(source);
     }
 
     const latest = await this.latestOfSource(account.id, strategyId);
@@ -128,7 +134,7 @@ export class MarketplaceService implements OnModuleInit {
       sourceStrategyId: strategyId,
       sourceVersion: version,
       name: source.name,
-      description,
+      description: source.description,
       block: source.block,
       schemaVersion: source.schemaVersion,
       publishedAt: new Date(),
