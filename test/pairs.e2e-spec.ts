@@ -70,7 +70,7 @@ describe('Pairs (e2e)', () => {
     counter += 1;
     const now = new Date();
     const { insertedId } = await userModel.collection.insertOne({
-      walletAddress: `0x${counter.toString(16).padStart(40, 'e')}`,
+      walletAddress: `0x${counter.toString(16).padStart(8, '0').padStart(40, 'e')}`,
       username: `pairs-e2e-${counter}`,
       password: 'not-a-hash',
       tradingSettings,

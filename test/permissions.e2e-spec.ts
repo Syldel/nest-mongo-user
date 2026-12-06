@@ -64,7 +64,7 @@ describe('Permissions (e2e)', () => {
     counter += 1;
     const now = new Date();
     const { insertedId } = await userModel.collection.insertOne({
-      walletAddress: `0x${counter.toString(16).padStart(40, 'b')}`,
+      walletAddress: `0x${counter.toString(16).padStart(8, '0').padStart(40, 'b')}`,
       username: `perm-e2e-${counter}`,
       password: 'not-a-hash',
       tradingSettings: {},

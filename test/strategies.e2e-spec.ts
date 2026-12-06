@@ -58,7 +58,7 @@ describe('Strategy library (e2e)', () => {
     wallet: string;
   }> {
     counter += 1;
-    const wallet = `0x${counter.toString(16).padStart(40, 'd')}`;
+    const wallet = `0x${counter.toString(16).padStart(8, '0').padStart(40, 'd')}`;
     const now = new Date();
     const { insertedId } = await userModel.collection.insertOne({
       walletAddress: wallet,
