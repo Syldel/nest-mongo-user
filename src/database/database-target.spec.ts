@@ -20,7 +20,7 @@ describe('databaseNameOf', () => {
     ).toBe('nest-mongo-user-dev');
   });
 
-  // La forme du `MONGO_URI` de production : l'hôte, puis les options.
+  // La forme qu'avait le `MONGO_URI` de production : l'hôte, puis les options.
   it('finds no database in a URI that stops at the host', () => {
     expect(databaseNameOf(SRV)).toBeNull();
     expect(databaseNameOf(`${SRV}/`)).toBeNull();
@@ -65,12 +65,15 @@ describe('requireDatabaseTarget', () => {
     );
   });
 
-  // L'incident du 2026-11-27, verrouillé : un `.env` de développement sur l'URI de production.
-  it('stops development on the production URI, which names no database', () => {
-    expect(() => requireDatabaseTarget(SRV, undefined)).toThrow(
-      `no database, so the driver would open "${MONGO_DEFAULT_DATABASE}"`,
-    );
-  });
+  // L'incident du 2026-11-27, verrouillé : une URI sans nom ouvrait la production, sans le dire.
+  it.each([undefined, 'development', 'test', 'production'])(
+    'refuses a URI that names no database (NODE_ENV=%p)',
+    (nodeEnv) => {
+      expect(() => requireDatabaseTarget(SRV, nodeEnv)).toThrow(
+        `names no database, so the driver would open "${MONGO_DEFAULT_DATABASE}"`,
+      );
+    },
+  );
 
   it('stops development on any database that is not a dev or test one', () => {
     expect(() =>
@@ -86,12 +89,13 @@ describe('requireDatabaseTarget', () => {
     ).toThrow('the database "dev-accounts"');
   });
 
-  it('lets the production run on its database, named or not', () => {
-    expect(requireDatabaseTarget(SRV, 'production')).toBe(
-      MONGO_DEFAULT_DATABASE,
-    );
-    expect(requireDatabaseTarget(`${SRV}/test`, 'production')).toBe('test');
-  });
+  // `test`, l'ancienne base de production, reste ouvrable exprès : c'est le retour en arrière.
+  it.each(['nest-mongo-user', 'test'])(
+    'lets the production run on %p when it is named',
+    (name) => {
+      expect(requireDatabaseTarget(`${SRV}/${name}`, 'production')).toBe(name);
+    },
+  );
 
   // L'erreur inverse : la production déployée sur une URI de développement.
   it('stops the production on a dev or test database', () => {
@@ -135,9 +139,9 @@ describe('requireStrategiesDatabase', () => {
   });
 
   it('lets the production use its library database', () => {
-    expect(requireStrategiesDatabase('strategies', 'test', 'production')).toBe(
-      'strategies',
-    );
+    expect(
+      requireStrategiesDatabase('strategies', 'nest-mongo-user', 'production'),
+    ).toBe('strategies');
   });
 
   // Un repli sur la base des comptes défairait la séparation sans le dire.

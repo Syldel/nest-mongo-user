@@ -20,8 +20,11 @@
  */
 
 /**
- * La base qu'ouvre le pilote quand l'URI n'en nomme aucune. C'est elle qui
- * porte la production aujourd'hui : son `MONGO_URI` s'arrête à l'hôte.
+ * La base qu'ouvre le pilote quand l'URI n'en nomme aucune. Elle a porté la
+ * production jusqu'à sa copie vers `nest-mongo-user` (docs/deploy-2026-12.md) :
+ * un oubli dans l'URI y menait donc tout droit. Une URI sans nom est refusée
+ * partout, production comprise. `test` **nommée** reste permise en production,
+ * exprès : c'est le retour en arrière tant que l'ancienne base existe.
  */
 export const MONGO_DEFAULT_DATABASE = 'test';
 
@@ -60,8 +63,13 @@ export function requireDatabaseTarget(
     throw new Error('MONGO_URI is not defined in environment variables');
   }
 
-  const named = databaseNameOf(uri);
-  const database = named ?? MONGO_DEFAULT_DATABASE;
+  const database = databaseNameOf(uri);
+  if (database === null) {
+    throw new Error(
+      `MONGO_URI names no database, so the driver would open "${MONGO_DEFAULT_DATABASE}" without a word. ` +
+        'Name it after the host: nest-mongo-user in production, nest-mongo-user-dev in development.',
+    );
+  }
   const isProduction = nodeEnv === 'production';
   const isNonProductionDatabase = NON_PRODUCTION_DATABASE.test(database);
 
@@ -73,11 +81,8 @@ export function requireDatabaseTarget(
   }
 
   if (!isProduction && !isNonProductionDatabase) {
-    const which = named
-      ? `the database "${database}"`
-      : `no database, so the driver would open "${MONGO_DEFAULT_DATABASE}"`;
     throw new Error(
-      `MONGO_URI names ${which}, outside production (NODE_ENV=${nodeEnv ?? 'unset'}). ` +
+      `MONGO_URI names the database "${database}", outside production (NODE_ENV=${nodeEnv ?? 'unset'}). ` +
         'Development and tests run on a database whose name ends with "-dev" or "-test" ' +
         '(nest-mongo-user-dev). To work on the production database on purpose, run with ' +
         'NODE_ENV=production and its URI.',

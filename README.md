@@ -43,7 +43,7 @@ JWT_EXPIRES_IN=1h
 
 | Who                               | Database               | Atlas user                                        |
 | --------------------------------- | ---------------------- | ------------------------------------------------- |
-| production (Dokku)                | `test`                 | the production one                                |
+| production (Dokku)                | `test`, then `nest-mongo-user` once [docs/deploy-2026-12.md](docs/deploy-2026-12.md) is done | the production one |
 | local development (`.env`)        | `nest-mongo-user-dev`  | `mongo-user-dev`, `readWrite` on that database only |
 | e2e tests (`npm run test:e2e`)    | `nest-mongo-user-test`, in memory | —                                      |
 
@@ -51,25 +51,28 @@ The strategy library has a database of its own (since 2026-12-01), opened with t
 the name `STRATEGIES_DATABASE`: `strategies-dev` in development, `strategies` in production,
 `strategies-test` in the e2e tests. The service refuses to start without it, on the accounts' database, or
 outside the same `-dev`/`-test` rule. The Atlas user needs `readWrite` on it too (`mongo-user-dev` on
-`strategies-dev`). ⚠️ The production user's rights on `strategies` are not checked yet: check them before
-deploying.
+`strategies-dev`). ⚠️ The production user's rights on `strategies` are not checked yet: the deployment plan
+checks them before the switch.
 
 The production `MONGO_URI` names no database, so the driver opens `test`: that **is** the production
-database. Until 2026-11-27 the local `.env` used the production URI, and the e2e tests created and
+database until the switch. Its accounts are copied to `nest-mongo-user`, and `test` stays as a fallback
+for two to four weeks. Until 2026-11-27 the local `.env` used the production URI, and the e2e tests created and
 deleted accounts in production.
 
 The service now checks the database before connecting (`src/database/database-target.ts`) and logs it
-(`Using MongoDB database "…"`):
+(`Using MongoDB database "…"`, as a warning, since production only shows warnings and errors):
 
+- everywhere, it refuses a URI that names no database (since 2026-12-08);
 - outside production (`NODE_ENV` other than `production`), it only starts on a database whose name ends
   with `-dev` or `-test`;
-- in production, it refuses a `-dev` or `-test` database.
+- in production, it refuses a `-dev` or `-test` database. `test` stays allowed when named: it is the way back.
 
-The maintenance scripts (`set:agent-key`, `set:roles`, `unlock:login`) boot the same module, so they follow the same
-rule. To run one against production on purpose, say so in the command, with the production URI:
+The maintenance scripts (`set:agent-key`, `set:roles`, `unlock:login`, `migrate:pairs`) boot the same module, so they follow the same
+rule. To run one against production on purpose, say so in the command, with the production URI and the
+production library. Close that terminal afterwards: the variables stay set in it.
 
 ```powershell
-$env:NODE_ENV='production'; $env:MONGO_URI='<production URI>'; npm run set:agent-key
+$env:NODE_ENV='production'; $env:MONGO_URI='<production URI>'; $env:STRATEGIES_DATABASE='strategies'; npm run set:agent-key
 ```
 
 ⚠️ Isolating the database does not isolate the exchange: the dev copy of an account keeps its sealed
@@ -176,8 +179,8 @@ untouched, and the output names why. Nothing is rewritten or dropped. It can be 
 account is migrated, its pairs are still served from `tradingSettings` (the bot never sees zero pairs) and
 every pair write is refused with `409 PAIRS_NOT_MIGRATED`. ⚠️ That fallback goes once production is migrated.
 
-In production, in this order: deploy the service, run the migration with the production URI (see "Which
-database"), then ship the app. An older app build fails loudly on `410` at its first save.
+In production, in this order: deploy the service, run the migration with the production URI, then ship the
+app ([docs/deploy-2026-12.md](docs/deploy-2026-12.md)). An older app build fails loudly on `410` at its first save.
 
 ### Strategy library (since 2026-12-01)
 

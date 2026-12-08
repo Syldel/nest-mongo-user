@@ -29,7 +29,9 @@ import { MongoWatcherService } from './watcher/mongo-watcher.service';
       useFactory: (config: ConfigService) => {
         const uri = config.get<string>('MONGO_URI');
         const database = requireDatabaseTarget(uri, process.env.NODE_ENV);
-        new Logger('Database').log(`Using MongoDB database "${database}"`);
+        // En `warn` : la production n'affiche que `warn` et `error` (`main.ts`),
+        // et c'est elle qui doit dire quelle base elle ouvre.
+        new Logger('Database').warn(`Using MongoDB database "${database}"`);
         return { uri };
       },
     }),
@@ -50,7 +52,7 @@ import { MongoWatcherService } from './watcher/mongo-watcher.service';
           accounts,
           process.env.NODE_ENV,
         );
-        new Logger('Database').log(
+        new Logger('Database').warn(
           `Using MongoDB database "${dbName}" for the strategy library`,
         );
         return { uri, dbName };

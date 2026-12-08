@@ -11,6 +11,9 @@ WORKDIR /app
 
 # Installer les dépendances (`.npmrc` porte `engine-strict`)
 COPY package*.json .npmrc ./
+# `mongodb-memory-server` (les tests e2e) télécharge sinon un mongod à l'installation, qui
+# n'existe pas pour Alpine et ne sert pas au build.
+ENV MONGOMS_DISABLE_POSTINSTALL=true
 RUN npm ci
 
 # Copier les configs de build
