@@ -43,7 +43,7 @@ JWT_EXPIRES_IN=1h
 
 | Who                               | Database               | Atlas user                                        |
 | --------------------------------- | ---------------------- | ------------------------------------------------- |
-| production (Dokku)                | `test`, then `nest-mongo-user` once [docs/deploy-2026-12.md](docs/deploy-2026-12.md) is done | the production one |
+| production (Dokku)                | `nest-mongo-user` (since 2026-12-08) | `nestuser`                          |
 | local development (`.env`)        | `nest-mongo-user-dev`  | `mongo-user-dev`, `readWrite` on that database only |
 | e2e tests (`npm run test:e2e`)    | `nest-mongo-user-test`, in memory | —                                      |
 
@@ -51,12 +51,12 @@ The strategy library has a database of its own (since 2026-12-01), opened with t
 the name `STRATEGIES_DATABASE`: `strategies-dev` in development, `strategies` in production,
 `strategies-test` in the e2e tests. The service refuses to start without it, on the accounts' database, or
 outside the same `-dev`/`-test` rule. The Atlas user needs `readWrite` on it too (`mongo-user-dev` on
-`strategies-dev`). ⚠️ The production user's rights on `strategies` are not checked yet: the deployment plan
-checks them before the switch.
+`strategies-dev`).
 
-The production `MONGO_URI` names no database, so the driver opens `test`: that **is** the production
-database until the switch. Its accounts are copied to `nest-mongo-user`, and `test` stays as a fallback
-for two to four weeks. Until 2026-11-27 the local `.env` used the production URI, and the e2e tests created and
+Until 2026-12-08 the production `MONGO_URI` named no database, so the driver opened `test`. Its accounts were
+copied to `nest-mongo-user`, and `test` keeps the old ones as a fallback for two to four weeks
+([docs/deploy-2026-12.md](docs/deploy-2026-12.md)). ⚠️ `test` also holds another project's `cookies`: never drop
+the whole database. Until 2026-11-27 the local `.env` used the production URI, and the e2e tests created and
 deleted accounts in production.
 
 The service now checks the database before connecting (`src/database/database-target.ts`) and logs it
