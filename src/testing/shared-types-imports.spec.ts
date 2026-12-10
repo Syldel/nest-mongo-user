@@ -30,9 +30,10 @@ const ALLOWED_VALUE_IMPORTS: readonly string[] = [
   'checkExpectedVersion',
   'checkExchangeKey',
   'checkExchangeSwitch',
-  // Ce que le bot lit d'une paire, sans la provenance (contrat 0.43.0, qui a
-  // retiré `pairDocumentOf`).
-  'exchangePairOf',
+  // Ce que le bot lit d'une paire : sans la provenance (contrat 0.43.0, qui a
+  // retiré `pairDocumentOf`), avec l'id et la version (0.49.0, qui a renommé
+  // `exchangePairOf`).
+  'botPairOf',
   'MAX_PAIRS_PER_ACCOUNT',
   'MAX_PAIR_DOCUMENT_CHARS',
   'MAX_PAIR_NAME_LENGTH',
@@ -139,7 +140,7 @@ describe('imports of the shared types', () => {
       expect(
         findForbiddenImports(
           `import type { IExchangeStrategy } from '${PACKAGE}';\n` +
-            `import {\n  exchangePairOf,\n  type RuleNode,\n} from '${PACKAGE}';`,
+            `import {\n  botPairOf,\n  type RuleNode,\n} from '${PACKAGE}';`,
         ),
       ).toEqual([]);
     });

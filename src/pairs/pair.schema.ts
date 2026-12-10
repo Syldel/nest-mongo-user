@@ -41,7 +41,7 @@ const StoredPairProvenanceSchema =
  *   posée par le service dans la même opération que la version.
  * - **`provenance`** (étape 5c2, contrat 0.43.0) : le document de la
  *   bibliothèque dont la stratégie a été tirée. Elle reste au compte et à
- *   l'app ; le bot ne la reçoit pas (`exchangePairOf`).
+ *   l'app ; le bot ne la reçoit pas (`botPairOf`).
  */
 @Schema({
   collection: 'pairs',

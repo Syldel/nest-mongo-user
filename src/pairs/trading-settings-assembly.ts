@@ -1,5 +1,6 @@
 import {
-  exchangePairOf,
+  botPairOf,
+  type BotExchange,
   type IExchange,
   type IExchangePair,
   type PairRecord,
@@ -7,28 +8,34 @@ import {
 import type { Pair } from './pair.schema';
 
 /** Ce que `/auth/me` et `/internal/users` rendent, et ce qu'il faut en dire au journal. */
-export interface AssembledTradingSettings {
-  tradingSettings: Record<string, IExchange>;
+export interface AssembledTradingSettings<E> {
+  tradingSettings: Record<string, E>;
   /** Phrases à journaliser en avertissement : chacune est un écart à réparer. */
   warnings: string[];
 }
 
+/** Un exchange rangé sur le compte : ses réglages, et les paires encore à l'ancien emplacement. */
+interface StoredExchange {
+  settings: Record<string, unknown>;
+  legacy: IExchangePair[];
+}
+
 /**
- * `tradingSettings` tel que le bot et l'app l'ont toujours lu, reconstruit
+ * `tradingSettings` tel que **l'app** le lit sur `/auth/me`, reconstruit
  * depuis ce que le compte range désormais à deux endroits :
  *
  * - les réglages de chaque exchange (`enabled`), restés sur le compte ;
- * - les paires, dans la collection `pairs`, rendues dans la forme
- *   `IExchangePair` exacte (`exchangePairOf`), dans l'ordre reçu — sans la
- *   provenance, qui reste au compte et à l'app (`GET /pairs`).
+ * - les paires, dans la collection `pairs`, rendues par `botPairOf` dans
+ *   l'ordre reçu — avec leur `id` et leur `version` depuis 0.49.0, sans la
+ *   provenance, qui reste dans `GET /pairs`.
  *
  * **Le repli** : tant qu'un compte n'a pas été migré, ses paires sont encore
  * dans `tradingSettings.<exchange>.pairs`. Elles sont alors rendues telles
- * quelles, avant celles de la collection, et un avertissement le dit — le bot
- * ne voit pas « zéro paire » entre le déploiement et la migration. Les
+ * quelles, avant celles de la collection, et un avertissement le dit. Les
  * écritures de paires sont refusées pour un tel compte (`PAIRS_NOT_MIGRATED`),
  * si bien que les deux sources ne peuvent pas porter la même paire.
- * ⚠️ À retirer une fois la migration passée en production.
+ * ⚠️ Le bot, lui, ne reçoit plus ce repli depuis le 2026-12-10 :
+ * `assembleBotTradingSettings`.
  *
  * Une paire de la collection dont l'exchange n'existe plus sur le compte est
  * rendue sous une entrée sans `enabled`, et dite : la cacher la ferait
@@ -37,9 +44,78 @@ export interface AssembledTradingSettings {
 export function assembleTradingSettings(
   stored: unknown,
   records: readonly PairRecord[],
-): AssembledTradingSettings {
+): AssembledTradingSettings<IExchange> {
   const warnings: string[] = [];
   const tradingSettings: Record<string, IExchange> = {};
+
+  for (const [exchange, { settings, legacy }] of readExchanges(
+    stored,
+    warnings,
+  )) {
+    if (legacy.length > 0) {
+      warnings.push(
+        `${exchange}: ${legacy.length} pair(s) still in tradingSettings, served from there ` +
+          'until `npm run migrate:pairs` moves them.',
+      );
+    }
+    tradingSettings[exchange] = { ...settings, pairs: [...legacy] };
+  }
+
+  for (const record of records) {
+    entryFor(tradingSettings, record, warnings, { pairs: [] }).pairs.push(
+      botPairOf(record),
+    );
+  }
+
+  return { tradingSettings, warnings };
+}
+
+/**
+ * `tradingSettings` tel que **le bot** le lit sur `/internal/users` : chaque
+ * paire porte son `id` et sa `version` (`BotPair`, contrat 0.49.0), pour
+ * qu'une décision du bot dise avec quelle version de quelle paire elle a été
+ * prise.
+ *
+ * **Aucun repli** : une paire encore à l'ancien emplacement n'a ni l'un ni
+ * l'autre. L'appelant refuse de servir un tel compte (`legacyPairCount`) ;
+ * ici, en trouver un quand même est une erreur de programmation, qui lève
+ * plutôt que de servir une paire sans identité.
+ */
+export function assembleBotTradingSettings(
+  stored: unknown,
+  records: readonly PairRecord[],
+): AssembledTradingSettings<BotExchange> {
+  const warnings: string[] = [];
+  const tradingSettings: Record<string, BotExchange> = {};
+
+  for (const [exchange, { settings, legacy }] of readExchanges(
+    stored,
+    warnings,
+  )) {
+    if (legacy.length > 0) {
+      throw new Error(
+        `${exchange}: ${legacy.length} pair(s) still in tradingSettings reached the bot view; ` +
+          'the account should have been refused before.',
+      );
+    }
+    tradingSettings[exchange] = { ...settings, pairs: [] };
+  }
+
+  for (const record of records) {
+    entryFor(tradingSettings, record, warnings, { pairs: [] }).pairs.push(
+      botPairOf(record),
+    );
+  }
+
+  return { tradingSettings, warnings };
+}
+
+/** Les exchanges rangés sur le compte ; ce qui n'en a pas la forme est écarté, et dit. */
+function readExchanges(
+  stored: unknown,
+  warnings: string[],
+): Map<string, StoredExchange> {
+  const exchanges = new Map<string, StoredExchange>();
 
   const settings = isPlainObject(stored) ? stored : {};
   if (stored !== undefined && stored !== null && !isPlainObject(stored)) {
@@ -60,38 +136,37 @@ export function assembleTradingSettings(
     let legacyPairs: IExchangePair[] = [];
     if (Array.isArray(legacy)) {
       legacyPairs = legacy as IExchangePair[];
-      if (legacyPairs.length > 0) {
-        warnings.push(
-          `${exchange}: ${legacyPairs.length} pair(s) still in tradingSettings, served from there ` +
-            'until `npm run migrate:pairs` moves them.',
-        );
-      }
     } else if (legacy !== undefined) {
       warnings.push(
         `tradingSettings.${exchange}.pairs is not a list: it is left out.`,
       );
     }
 
-    tradingSettings[exchange] = {
-      ...exchangeSettings,
-      pairs: [...legacyPairs],
-    };
+    exchanges.set(exchange, {
+      settings: exchangeSettings,
+      legacy: legacyPairs,
+    });
   }
 
-  for (const record of records) {
-    let entry = tradingSettings[record.exchange];
-    if (entry === undefined) {
-      warnings.push(
-        `${record.exchange}/${record.name}: the account has no such exchange; ` +
-          'the pair is served under an entry without an enabled flag.',
-      );
-      entry = { pairs: [] };
-      tradingSettings[record.exchange] = entry;
-    }
-    entry.pairs.push(exchangePairOf(record));
-  }
+  return exchanges;
+}
 
-  return { tradingSettings, warnings };
+/** L'entrée de l'exchange d'une paire, créée sans `enabled` s'il a disparu du compte, et dit. */
+function entryFor<E>(
+  target: Record<string, E>,
+  record: PairRecord,
+  warnings: string[],
+  empty: E,
+): E {
+  const entry = target[record.exchange];
+  if (entry !== undefined) return entry;
+
+  warnings.push(
+    `${record.exchange}/${record.name}: the account has no such exchange; ` +
+      'the pair is served under an entry without an enabled flag.',
+  );
+  target[record.exchange] = empty;
+  return empty;
 }
 
 /**

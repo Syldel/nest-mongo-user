@@ -14,6 +14,7 @@ import {
   checkPairCreate,
   checkPairWrite,
   MAX_PAIRS_PER_ACCOUNT,
+  type BotExchange,
   type ExchangeSwitchState,
   type IExchange,
   type PairCreate,
@@ -23,15 +24,19 @@ import {
 } from '@syldel/trading-shared-types';
 import { User } from '../users/user.schema';
 import { Pair } from './pair.schema';
+import { PairVersion, type PairVersionEnd } from './pair-version.schema';
+import { ExchangeSwitchEntry } from './exchange-switch.schema';
 import {
   invalidPair,
   pairNameTaken,
   pairsFull,
   pairsNotMigrated,
+  pairsNotMigratedForBot,
   staleVersion,
   unknownExchange,
 } from './pair-errors';
 import {
+  assembleBotTradingSettings,
   assembleTradingSettings,
   isPlainObject,
   legacyPairCount,
@@ -41,6 +46,11 @@ import {
 /** Un utilisateur tel que le rendent `/auth/me` et `/internal/users`. */
 export type AccountView = Record<string, unknown> & {
   tradingSettings: Record<string, IExchange>;
+};
+
+/** Un utilisateur tel que le rend `/internal/users`, au bot : ses paires portent leur `id` et leur `version`. */
+export type BotAccountView = Record<string, unknown> & {
+  tradingSettings: Record<string, BotExchange>;
 };
 
 /**
@@ -61,6 +71,10 @@ export class PairsService implements OnModuleInit {
   constructor(
     @InjectModel(Pair.name) private readonly pairModel: Model<Pair>,
     @InjectModel(User.name) private readonly userModel: Model<User>,
+    @InjectModel(PairVersion.name)
+    private readonly versionModel: Model<PairVersion>,
+    @InjectModel(ExchangeSwitchEntry.name)
+    private readonly switchModel: Model<ExchangeSwitchEntry>,
   ) {}
 
   /**
@@ -70,6 +84,8 @@ export class PairsService implements OnModuleInit {
    */
   async onModuleInit(): Promise<void> {
     await this.pairModel.init();
+    await this.versionModel.init();
+    await this.switchModel.init();
   }
 
   async list(ownerId: string): Promise<PairRecord[]> {
@@ -128,6 +144,12 @@ export class PairsService implements OnModuleInit {
 
     this.refuseIfNotMigrated(await this.readTradingSettings(owner));
 
+    const outgoing = await this.readOutgoingVersion(
+      owner,
+      pairId,
+      expectedVersion,
+    );
+
     // La paire entière remplace la précédente : un champ facultatif absent
     // du corps est retiré, pas conservé de la version d'avant. Pour la
     // provenance, c'est ce qui délie une paire de la bibliothèque (une
@@ -166,7 +188,85 @@ export class PairsService implements OnModuleInit {
     if (updated === null) {
       throw staleVersion(await this.findRecord(owner, pairId));
     }
+
+    // La fin de la version remplacée est le début de la suivante, au même
+    // instant : aucune période ne se chevauche, aucune ne laisse de trou.
+    await this.archive(outgoing, updated, updated.storedAt, 'replaced');
     return toPairRecord(updated);
+  }
+
+  /**
+   * La version que l'écriture va remplacer, lue **avant** elle, pour l'archiver.
+   *
+   * Sans course possible : l'écriture qui suit n'aboutit que si la paire est
+   * toujours à `expectedVersion`, et toute écriture augmente la version. Si
+   * elle aboutit, ce qui est lu ici est donc exactement ce qu'elle a remplacé.
+   *
+   * Une lecture qui échoue ne bloque rien : elle rend `null`, l'écriture se
+   * fait, et c'est l'archive qui dira la version perdue.
+   */
+  private async readOutgoingVersion(
+    owner: string,
+    pairId: string,
+    expectedVersion: number,
+  ): Promise<Pair | null> {
+    try {
+      return await this.pairModel
+        .findOne({ ownerId: owner, pairId, version: expectedVersion })
+        .lean<Pair>()
+        .exec();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Pair version not read before its replacement: account ${owner}, id ${pairId}, ` +
+          `version ${expectedVersion}: ${message}. It will not be archived.`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Archive la version qui n'est plus la version courante (`PairVersion`).
+   *
+   * **Ne lève jamais** : la paire est déjà écrite ou supprimée, et désactiver
+   * une paire ne doit jamais dépendre de son historique. Un échec est journalisé
+   * en erreur avec le contenu entier de la version, qui n'existe alors plus
+   * nulle part ailleurs ; dans l'archive, il se voit comme un numéro manquant.
+   *
+   * @param outgoing la version qui s'en va, `null` si elle n'a pas pu être lue.
+   * @param after ce qui l'a remplacée (pour nommer la paire dans le journal).
+   */
+  private async archive(
+    outgoing: Pair | null,
+    after: Pair,
+    validTo: Date,
+    endedBy: PairVersionEnd,
+  ): Promise<void> {
+    const where = `account ${after.ownerId}, ${after.exchange}/${after.name}, id ${after.pairId}`;
+
+    if (outgoing === null) {
+      this.logger.error(
+        `Pair version NOT archived (${where}): the version ${endedBy} at ${validTo.toISOString()} ` +
+          'could not be read before. Its number is missing from pair_versions.',
+      );
+      return;
+    }
+
+    // Sans `_id` : celui de la paire ne change pas d'une version à l'autre, et
+    // deux versions d'une même paire auraient le même dans l'archive.
+    const { _id, ...fields } = outgoing as Pair & { _id?: unknown };
+    void _id;
+
+    try {
+      await this.versionModel.create({ ...fields, validTo, endedBy });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Pair version NOT archived (${where}, version ${outgoing.version}, ${endedBy} at ` +
+          `${validTo.toISOString()}): ${message}. Its content, kept nowhere else: ` +
+          JSON.stringify(fields),
+      );
+    }
   }
 
   /**
@@ -207,6 +307,8 @@ export class PairsService implements OnModuleInit {
       throw staleVersion(await this.findRecord(owner, pairId));
     }
 
+    await this.archive(deleted, deleted, new Date(), 'deleted');
+
     const strategy = isPlainObject(deleted.strategy) ? deleted.strategy : null;
     const strategyName =
       strategy === null
@@ -245,18 +347,54 @@ export class PairsService implements OnModuleInit {
 
     // `exchange` a passé `EXCHANGE_KEY_PATTERN` : ni point ni dollar, il ne
     // peut pas détourner le chemin écrit.
-    const updated = await this.userModel
+    // `before` : la valeur d'avant, lue dans la même opération que l'écriture,
+    // pour le journal de l'interrupteur.
+    const before = await this.userModel
       .findOneAndUpdate(
         { _id: owner, [`tradingSettings.${exchange}`]: { $type: 'object' } },
         { $set: { [`tradingSettings.${exchange}.enabled`]: enabled } },
-        { returnDocument: 'after' },
+        { returnDocument: 'before' },
       )
-      .select('_id')
-      .lean()
+      .select(`tradingSettings.${exchange}.enabled`)
+      .lean<{ tradingSettings?: Record<string, { enabled?: unknown }> }>()
       .exec();
 
-    if (updated === null) throw unknownExchange(exchange);
+    if (before === null) throw unknownExchange(exchange);
+
+    const from = before.tradingSettings?.[exchange]?.enabled;
+    await this.journalSwitch(
+      owner,
+      exchange,
+      typeof from === 'boolean' ? from : null,
+      enabled,
+    );
     return { exchange, enabled };
+  }
+
+  /**
+   * Inscrit le changement de l'interrupteur (`ExchangeSwitchEntry`).
+   *
+   * **Ne lève jamais**, pour la même raison que `archive` : l'interrupteur est
+   * déjà écrit. Un échec est journalisé en erreur avec ce qui manquera au
+   * journal ; dans le journal, il se voit quand le `from` de la ligne suivante
+   * n'est pas le `to` de la précédente.
+   */
+  private async journalSwitch(
+    owner: string,
+    exchange: string,
+    from: boolean | null,
+    to: boolean,
+  ): Promise<void> {
+    const at = new Date();
+    try {
+      await this.switchModel.create({ ownerId: owner, exchange, from, to, at });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Exchange switch NOT journaled: account ${owner}, ${exchange} ${String(from)} → ${to} ` +
+          `at ${at.toISOString()}: ${message}.`,
+      );
+    }
   }
 
   /** Un utilisateur tel que `/auth/me` le rend : ses paires assemblées dans `tradingSettings`. */
@@ -269,8 +407,25 @@ export class PairsService implements OnModuleInit {
   /**
    * Tous les utilisateurs, pour le bot : deux requêtes en tout (les comptes,
    * puis toutes les paires), jamais une par utilisateur.
+   *
+   * **Refusé en entier** si un compte garde des paires à l'ancien emplacement
+   * (depuis le 2026-12-10) : elles n'ont ni `id` ni `version`, que le bot
+   * reçoit désormais (`BotPair`). Le servir sans elles ferait disparaître ses
+   * positions du bot sans un mot ; refuser la liste entière, au contraire, se
+   * voit : le bot garde la dernière qu'il a lue, et alerte.
    */
-  async viewsOf(users: User[]): Promise<AccountView[]> {
+  async viewsOf(users: User[]): Promise<BotAccountView[]> {
+    const plain = users.map(
+      (user) => user.toObject({ minimize: false }) as Record<string, unknown>,
+    );
+    const unmigrated = plain
+      .map((user) => ({
+        username: String(user.username),
+        count: legacyPairCount(user.tradingSettings),
+      }))
+      .filter((account) => account.count > 0);
+    if (unmigrated.length > 0) throw pairsNotMigratedForBot(unmigrated);
+
     const stored = await this.pairModel
       .find({})
       .sort({ createdAt: 1, _id: 1 })
@@ -282,14 +437,25 @@ export class PairsService implements OnModuleInit {
       list.push(toPairRecord(pair));
       byOwner.set(pair.ownerId, list);
     }
-    return users.map((user) =>
-      this.assemble(user, byOwner.get(String(user._id)) ?? []),
-    );
+    return plain.map((user) => {
+      const { tradingSettings, warnings } = assembleBotTradingSettings(
+        user.tradingSettings,
+        byOwner.get(String(user._id)) ?? [],
+      );
+      this.logWarnings(user, warnings);
+      return { ...user, tradingSettings };
+    });
   }
 
-  /** Retire toutes les paires d'un compte : la suppression d'un utilisateur. */
+  /**
+   * Retire toutes les paires d'un compte : la suppression d'un utilisateur. Leur
+   * historique part avec elles, comme le reste du compte : il ne se rattache
+   * plus à rien.
+   */
   async removeAllOf(ownerId: string): Promise<number> {
     const result = await this.pairModel.deleteMany({ ownerId }).exec();
+    await this.versionModel.deleteMany({ ownerId }).exec();
+    await this.switchModel.deleteMany({ ownerId }).exec();
     return result.deletedCount;
   }
 
@@ -306,10 +472,17 @@ export class PairsService implements OnModuleInit {
       plain.tradingSettings,
       records,
     );
-    for (const warning of warnings) {
-      this.logger.warn(`[${String(plain.username)}] ${warning}`);
-    }
+    this.logWarnings(plain, warnings);
     return { ...plain, tradingSettings };
+  }
+
+  private logWarnings(
+    user: Record<string, unknown>,
+    warnings: readonly string[],
+  ): void {
+    for (const warning of warnings) {
+      this.logger.warn(`[${String(user.username)}] ${warning}`);
+    }
   }
 
   /**

@@ -4,6 +4,11 @@ import { UserAuthModule } from '../auth/user-auth.module';
 import { User, UserSchema } from '../users/user.schema';
 import { ExchangesController } from './exchanges.controller';
 import { Pair, PairSchema } from './pair.schema';
+import { PairVersion, PairVersionSchema } from './pair-version.schema';
+import {
+  ExchangeSwitchEntry,
+  ExchangeSwitchEntrySchema,
+} from './exchange-switch.schema';
 import { PairsMigrationService } from './pairs-migration.service';
 import { PairsController } from './pairs.controller';
 import { PairsService } from './pairs.service';
@@ -21,6 +26,8 @@ import { PairsService } from './pairs.service';
   imports: [
     MongooseModule.forFeature([
       { name: Pair.name, schema: PairSchema },
+      { name: PairVersion.name, schema: PairVersionSchema },
+      { name: ExchangeSwitchEntry.name, schema: ExchangeSwitchEntrySchema },
       { name: User.name, schema: UserSchema },
     ]),
     UserAuthModule,

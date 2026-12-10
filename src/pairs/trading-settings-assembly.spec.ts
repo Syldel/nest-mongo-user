@@ -1,5 +1,6 @@
 import type { PairRecord } from '@syldel/trading-shared-types';
 import {
+  assembleBotTradingSettings,
   assembleTradingSettings,
   legacyPairCount,
   toPairRecord,
@@ -7,9 +8,10 @@ import {
 import type { Pair } from './pair.schema';
 
 /**
- * Ce que le bot et les écrans de l'app lisent dans `tradingSettings` ne doit
- * pas bouger quand les paires changent d'emplacement : c'est ce qui permet de
- * faire l'étape 5a sans toucher au bot.
+ * Ce que le bot et les écrans de l'app lisent dans `tradingSettings` n'a pas
+ * bougé quand les paires ont changé d'emplacement (étape 5a). Depuis le
+ * 2026-12-10, chaque paire de la collection y porte en plus son `id` et sa
+ * `version` (`BotPair`, contrat 0.49.0).
  */
 const record = (overrides: Partial<PairRecord> = {}): PairRecord => ({
   id: 'pr_0123456789abcdef01234567',
@@ -30,7 +32,7 @@ const record = (overrides: Partial<PairRecord> = {}): PairRecord => ({
 });
 
 describe('assembleTradingSettings', () => {
-  it('serves the pairs of the collection in the shape the bot has always read', () => {
+  it('serves the pairs of the collection in the shape the bot has always read, with their id and version', () => {
     const { tradingSettings, warnings } = assembleTradingSettings(
       { hyperliquid: { enabled: true } },
       [record(), record({ name: 'xyz:BRENTOIL', enabled: false })],
@@ -46,6 +48,8 @@ describe('assembleTradingSettings', () => {
             enabled: true,
             interval: '240',
             strategy: record().strategy,
+            id: 'pr_0123456789abcdef01234567',
+            version: 4,
           },
           {
             name: 'xyz:BRENTOIL',
@@ -53,6 +57,8 @@ describe('assembleTradingSettings', () => {
             enabled: false,
             interval: '240',
             strategy: record().strategy,
+            id: 'pr_0123456789abcdef01234567',
+            version: 4,
           },
         ],
       },
@@ -60,19 +66,13 @@ describe('assembleTradingSettings', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('never gives the bot what the account alone writes', () => {
+  it('gives neither the exchange nor the dates, which the account alone writes', () => {
     const { tradingSettings } = assembleTradingSettings(
       { hyperliquid: { enabled: true } },
       [record()],
     );
     const pair = tradingSettings.hyperliquid.pairs[0];
-    for (const field of [
-      'id',
-      'exchange',
-      'version',
-      'createdAt',
-      'storedAt',
-    ]) {
+    for (const field of ['exchange', 'createdAt', 'storedAt']) {
       expect(pair).not.toHaveProperty(field);
     }
   });
@@ -176,6 +176,69 @@ describe('assembleTradingSettings', () => {
     );
     expect(tradingSettings.hyperliquid).toEqual({ enabled: true, pairs: [] });
     expect(warnings).toEqual([expect.stringContaining('is not a list')]);
+  });
+});
+
+describe('assembleBotTradingSettings', () => {
+  it('serves each pair with the id and version a decision of the bot will name', () => {
+    const { tradingSettings, warnings } = assembleBotTradingSettings(
+      { hyperliquid: { enabled: true } },
+      [record({ version: 9 })],
+    );
+
+    expect(tradingSettings).toEqual({
+      hyperliquid: {
+        enabled: true,
+        pairs: [
+          {
+            name: 'BTC',
+            ratio: 5,
+            enabled: true,
+            interval: '240',
+            strategy: record().strategy,
+            id: 'pr_0123456789abcdef01234567',
+            version: 9,
+          },
+        ],
+      },
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  // Une paire à l'ancien emplacement n'a pas d'identité : la servir au bot
+  // ferait mentir le type. L'appelant refuse le compte avant ; arriver ici
+  // quand même est une erreur de programmation, pas un cas à servir.
+  it('never serves a pair still kept in tradingSettings, which has no id', () => {
+    const legacy = { name: 'ETH', ratio: 3, interval: '15', enabled: true };
+
+    expect(() =>
+      assembleBotTradingSettings(
+        { hyperliquid: { enabled: true, pairs: [legacy] } },
+        [],
+      ),
+    ).toThrow('1 pair(s) still in tradingSettings reached the bot view');
+  });
+
+  it('serves an exchange whose legacy list is empty, as a migrated account leaves it', () => {
+    expect(
+      assembleBotTradingSettings(
+        { hyperliquid: { enabled: true, pairs: [] } },
+        [],
+      ).tradingSettings,
+    ).toEqual({ hyperliquid: { enabled: true, pairs: [] } });
+  });
+
+  it('serves a pair whose exchange is gone from the account, and says so', () => {
+    const { tradingSettings, warnings } = assembleBotTradingSettings({}, [
+      record(),
+    ]);
+
+    expect(tradingSettings.hyperliquid.pairs).toEqual([
+      expect.objectContaining({ id: 'pr_0123456789abcdef01234567' }),
+    ]);
+    expect(warnings).toEqual([
+      expect.stringContaining('the account has no such exchange'),
+    ]);
   });
 });
 

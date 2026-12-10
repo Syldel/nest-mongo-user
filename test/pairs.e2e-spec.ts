@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import type { Model } from 'mongoose';
 import request from 'supertest';
@@ -13,6 +13,8 @@ import type {
 import { AppModule } from './../src/app.module';
 import { User } from '../src/users/user.schema';
 import { Pair } from '../src/pairs/pair.schema';
+import { PairVersion } from '../src/pairs/pair-version.schema';
+import { ExchangeSwitchEntry } from '../src/pairs/exchange-switch.schema';
 import { PairsMigrationService } from '../src/pairs/pairs-migration.service';
 import { generateServiceToken, generateUserToken } from './helpers/jwt.helper';
 
@@ -28,6 +30,8 @@ describe('Pairs (e2e)', () => {
   let app: INestApplication<App>;
   let userModel: Model<User>;
   let pairModel: Model<Pair>;
+  let versionModel: Model<PairVersion>;
+  let switchModel: Model<ExchangeSwitchEntry>;
 
   const PAIR: PairDocument = {
     name: 'xyz:BRENTOIL',
@@ -116,6 +120,8 @@ describe('Pairs (e2e)', () => {
 
     userModel = app.get(getModelToken(User.name));
     pairModel = app.get(getModelToken(Pair.name));
+    versionModel = app.get(getModelToken(PairVersion.name));
+    switchModel = app.get(getModelToken(ExchangeSwitchEntry.name));
   });
 
   afterAll(async () => {
@@ -123,9 +129,10 @@ describe('Pairs (e2e)', () => {
       .find({ username: /^pairs-e2e-/ })
       .select('_id')
       .lean();
-    await pairModel.deleteMany({
-      ownerId: { $in: mine.map((user) => String(user._id)) },
-    });
+    const ownerId = { $in: mine.map((user) => String(user._id)) };
+    await pairModel.deleteMany({ ownerId });
+    await versionModel.deleteMany({ ownerId });
+    await switchModel.deleteMany({ ownerId });
     await userModel.deleteMany({ username: /^pairs-e2e-/ });
     await app.close();
   });
@@ -498,8 +505,19 @@ describe('Pairs (e2e)', () => {
         hyperliquid: {
           enabled: true,
           pairs: [
-            { ...PAIR, name: 'ETH' },
-            { ...PAIR, name: 'BTC', enabled: false },
+            {
+              ...PAIR,
+              name: 'ETH',
+              id: expect.any(String) as string,
+              version: 1,
+            },
+            {
+              ...PAIR,
+              name: 'BTC',
+              enabled: false,
+              id: expect.any(String) as string,
+              version: 1,
+            },
           ],
         },
       });
@@ -507,9 +525,14 @@ describe('Pairs (e2e)', () => {
       expect(me).not.toHaveProperty('agentKey');
     });
 
-    it('assembles them for the bot too, on /internal/users', async () => {
+    it('assembles them for the bot too, on /internal/users, each with its id and version', async () => {
       const { id, token } = await account();
-      await create(token);
+      const record = await create(token);
+      await server()
+        .put(`/pairs/${record.id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ pair: PAIR, expectedVersion: 1 })
+        .expect(200);
 
       const res = await server()
         .get('/internal/users')
@@ -520,8 +543,13 @@ describe('Pairs (e2e)', () => {
         .expect(200);
 
       const user = (res.body as ExternalUser[]).find((u) => u._id === id);
+      // L'`id` et la `version` relieront une décision du bot à ce que la
+      // paire contenait (BotPair, contrat 0.49.0).
       expect(user?.tradingSettings).toEqual({
-        hyperliquid: { enabled: true, pairs: [PAIR] },
+        hyperliquid: {
+          enabled: true,
+          pairs: [{ ...PAIR, id: record.id, version: 2 }],
+        },
       });
     });
   });
@@ -530,7 +558,8 @@ describe('Pairs (e2e)', () => {
   // `tradingSettings` de `/auth/me` ne la reçoivent.
   it('keeps the provenance from the bot and from /auth/me', async () => {
     const { id, token } = await account();
-    await create(token, { ...PAIR, provenance: PROVENANCE });
+    const record = await create(token, { ...PAIR, provenance: PROVENANCE });
+    const served = { ...PAIR, id: record.id, version: 1 };
 
     const bot = await server()
       .get('/internal/users')
@@ -541,7 +570,7 @@ describe('Pairs (e2e)', () => {
       .expect(200);
     const user = (bot.body as ExternalUser[]).find((u) => u._id === id);
     expect(user?.tradingSettings).toEqual({
-      hyperliquid: { enabled: true, pairs: [PAIR] },
+      hyperliquid: { enabled: true, pairs: [served] },
     });
 
     const me = await server()
@@ -549,14 +578,30 @@ describe('Pairs (e2e)', () => {
       .set('Authorization', `Bearer ${token}`)
       .expect(200);
     expect((me.body as ExternalUser).tradingSettings).toEqual({
-      hyperliquid: { enabled: true, pairs: [PAIR] },
+      hyperliquid: { enabled: true, pairs: [served] },
     });
   });
+
+  /**
+   * Un compte encore à l'ancien emplacement fait refuser `/internal/users` en
+   * entier : ces comptes sont retirés aussitôt après chaque test, pour que le
+   * suivant lise la route du bot sur une base saine. Les fichiers e2e partagent
+   * la base et tournent l'un après l'autre (`maxWorkers: 1`, `jest-e2e.json`).
+   */
+  const dropLegacyAccounts = () =>
+    userModel.deleteMany({
+      username: /^pairs-e2e-/,
+      'tradingSettings.hyperliquid.pairs.0': { $exists: true },
+    });
 
   describe('an account not migrated yet', () => {
     const legacy = { name: 'ETH', ratio: 3, interval: '15', enabled: true };
 
-    it('serves the pairs still in tradingSettings, so the bot never sees zero pairs', async () => {
+    afterEach(() => dropLegacyAccounts());
+
+    // `/auth/me` garde le repli : l'app y lit encore le compte et nomme les
+    // paires à migrer.
+    it('serves the pairs still in tradingSettings on /auth/me', async () => {
       const { token } = await account({
         hyperliquid: { enabled: true, pairs: [legacy] },
       });
@@ -569,6 +614,29 @@ describe('Pairs (e2e)', () => {
       });
     });
 
+    // Ces paires n'ont ni `id` ni `version` : les servir au bot ferait mentir
+    // `BotPair`, et le servir sans elles ferait disparaître ses positions sans
+    // un mot. Refuser la liste entière se voit : le bot garde la dernière.
+    it('refuses the whole bot list, naming the account, until the migration has moved them', async () => {
+      const { id } = await account({
+        hyperliquid: { enabled: true, pairs: [legacy, legacy] },
+      });
+      const username = (await userModel.findById(id).lean())?.username;
+
+      const res = await server()
+        .get('/internal/users')
+        .set(
+          'Authorization',
+          `Bearer ${generateServiceToken(process.env.JWT_SERVICE_SECRET!)}`,
+        )
+        .expect(409);
+
+      expect(res.body).toMatchObject({ code: 'PAIRS_NOT_MIGRATED' });
+      expect((res.body as { message: string }).message).toContain(
+        `${username} (2)`,
+      );
+    });
+
     it('refuses any pair write until the migration has moved them', async () => {
       const { token } = await account({
         hyperliquid: { enabled: true, pairs: [legacy] },
@@ -579,6 +647,315 @@ describe('Pairs (e2e)', () => {
         .send({ exchange: 'hyperliquid', pair: PAIR })
         .expect(409);
       expect(res.body).toMatchObject({ code: 'PAIRS_NOT_MIGRATED' });
+    });
+  });
+
+  /**
+   * L'étape 2 de l'historique des trades (2026-12-10) : chaque version qui
+   * cesse d'être la version courante est copiée dans `pair_versions`, avec sa
+   * période. Le modèle, et l'écart voulu avec les tables temporelles de SQL
+   * Server : `src/pairs/pair-version.schema.ts`.
+   */
+  describe('the history of a pair', () => {
+    const versionsOf = (pairId: string) =>
+      versionModel
+        .find({ pairId })
+        .sort({ version: 1 })
+        .lean<Record<string, unknown>[]>();
+
+    const put = (token: string, id: string, pair: PairDocument, v: number) =>
+      server()
+        .put(`/pairs/${id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ pair, expectedVersion: v });
+
+    it('archives each replaced version whole, with the period it was the current one', async () => {
+      const { id: ownerId, token } = await account();
+      const v1 = await create(token, { ...PAIR, provenance: PROVENANCE });
+      const v2 = (await put(token, v1.id, { ...PAIR, ratio: 7 }, 1).expect(200))
+        .body as PairRecord;
+      const v3 = (await put(token, v1.id, { ...PAIR, ratio: 9 }, 2).expect(200))
+        .body as PairRecord;
+
+      const archived = await versionsOf(v1.id);
+
+      // La version courante (3) reste dans `pairs` : seules 1 et 2 sont archivées.
+      expect(archived.map((v) => v.version)).toEqual([1, 2]);
+      expect(archived[0]).toMatchObject({
+        pairId: v1.id,
+        ownerId,
+        exchange: 'hyperliquid',
+        name: PAIR.name,
+        ratio: 5,
+        enabled: true,
+        interval: '240',
+        // Le contenu entier, objet vide et provenance compris.
+        strategy: PAIR.strategy,
+        provenance: PROVENANCE,
+        endedBy: 'replaced',
+      });
+      expect(archived[1]).toMatchObject({ ratio: 7, endedBy: 'replaced' });
+      expect(archived[1]).not.toHaveProperty('provenance');
+
+      // Chaque période finit où commence la suivante, au même instant.
+      const at = (value: unknown) => (value as Date).toISOString();
+      expect(at(archived[0].storedAt)).toBe(v1.storedAt);
+      expect(at(archived[0].validTo)).toBe(v2.storedAt);
+      expect(at(archived[1].storedAt)).toBe(v2.storedAt);
+      expect(at(archived[1].validTo)).toBe(v3.storedAt);
+    });
+
+    it('archives the version a deletion removes, and says it was deleted', async () => {
+      const { token } = await account();
+      const record = await create(token);
+      const before = Date.now();
+
+      await server()
+        .delete(`/pairs/${record.id}?expectedVersion=1`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(204);
+
+      const archived = await versionsOf(record.id);
+      expect(archived).toEqual([
+        expect.objectContaining({ version: 1, ratio: 5, endedBy: 'deleted' }),
+      ]);
+      expect((archived[0].validTo as Date).getTime()).toBeGreaterThanOrEqual(
+        before,
+      );
+    });
+
+    it('archives nothing for a write refused as stale', async () => {
+      const { token } = await account();
+      const record = await create(token);
+      await put(token, record.id, { ...PAIR, ratio: 7 }, 1).expect(200);
+
+      await put(token, record.id, { ...PAIR, ratio: 9 }, 1).expect(409);
+      await server()
+        .delete(`/pairs/${record.id}?expectedVersion=1`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(409);
+
+      expect((await versionsOf(record.id)).map((v) => v.version)).toEqual([1]);
+    });
+
+    it('archives a version once when two writes race for it', async () => {
+      const { token } = await account();
+      const record = await create(token);
+
+      await Promise.all([
+        put(token, record.id, { ...PAIR, ratio: 7 }, 1),
+        put(token, record.id, { ...PAIR, ratio: 9 }, 1),
+      ]);
+
+      const archived = await versionsOf(record.id);
+      expect(archived).toEqual([
+        expect.objectContaining({ version: 1, ratio: 5 }),
+      ]);
+    });
+
+    // Le code n'archive une version qu'après l'écriture qui l'a remplacée, et
+    // une seule écriture aboutit par version : l'index unique est la ceinture,
+    // éprouvée ici directement.
+    it('refuses a second archive of the same version, which would give one number two contents', async () => {
+      const { token } = await account();
+      const record = await create(token);
+      await put(token, record.id, { ...PAIR, ratio: 7 }, 1).expect(200);
+      const [archived] = await versionsOf(record.id);
+      const { _id, ...copy } = archived;
+      void _id;
+
+      await expect(versionModel.create({ ...copy, ratio: 9 })).rejects.toThrow(
+        'duplicate key',
+      );
+      expect(await versionsOf(record.id)).toHaveLength(1);
+    });
+
+    // La règle de l'étape : désactiver une paire ne dépend jamais de son
+    // historique. L'échec se voit — dans le journal, contenu compris, et par
+    // le numéro qui manque dans l'archive.
+    it('still disables the pair when the archive fails, and logs the lost version whole', async () => {
+      const { token } = await account();
+      const record = await create(token);
+      // `mockRestore` efface les appels relevés : ils se lisent avant.
+      let logged = '';
+      const errors = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const failing = jest
+        .spyOn(versionModel, 'create')
+        .mockRejectedValueOnce(new Error('archive unavailable'));
+
+      try {
+        const res = await put(
+          token,
+          record.id,
+          { ...PAIR, enabled: false },
+          1,
+        ).expect(200);
+        expect(res.body).toMatchObject({ enabled: false, version: 2 });
+      } finally {
+        logged = errors.mock.calls.map((call) => String(call[0])).join('\n');
+        failing.mockRestore();
+        errors.mockRestore();
+      }
+
+      expect(logged).toContain('Pair version NOT archived');
+      expect(logged).toContain('version 1, replaced');
+      expect(logged).toContain('archive unavailable');
+      expect(logged).toContain('"ratio":5');
+      expect(logged).toContain('"enabled":true');
+      expect(await versionsOf(record.id)).toEqual([]);
+      expect((await storedPair(record.id)).enabled).toBe(false);
+    });
+
+    it('still deletes the pair when the archive fails, and logs it', async () => {
+      const { token } = await account();
+      const record = await create(token);
+      // `mockRestore` efface les appels relevés : ils se lisent avant.
+      let logged = '';
+      const errors = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const failing = jest
+        .spyOn(versionModel, 'create')
+        .mockRejectedValueOnce(new Error('archive unavailable'));
+
+      try {
+        await server()
+          .delete(`/pairs/${record.id}?expectedVersion=1`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(204);
+      } finally {
+        logged = errors.mock.calls.map((call) => String(call[0])).join('\n');
+        failing.mockRestore();
+        errors.mockRestore();
+      }
+
+      expect(logged).toContain('version 1, deleted');
+      expect(await pairModel.countDocuments({ pairId: record.id })).toBe(0);
+    });
+  });
+
+  /**
+   * L'interrupteur de l'exchange vit sur le compte, hors des paires : son
+   * journal dit quand il a changé, et la valeur d'avant chaque changement.
+   */
+  describe('the journal of the exchange switch', () => {
+    const switchTo = (
+      token: string,
+      enabled: boolean,
+      exchange = 'hyperliquid',
+    ) =>
+      server()
+        .patch(`/exchanges/${exchange}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ enabled });
+
+    const journalOf = (ownerId: string) =>
+      switchModel
+        .find({ ownerId })
+        .sort({ at: 1, _id: 1 })
+        .lean<Record<string, unknown>[]>();
+
+    it('journals each change with the value before it, so the rows chain', async () => {
+      const { id, token } = await account();
+      const before = Date.now();
+
+      await switchTo(token, false).expect(200);
+      await switchTo(token, true).expect(200);
+
+      const rows = await journalOf(id);
+      expect(rows).toEqual([
+        expect.objectContaining({
+          exchange: 'hyperliquid',
+          from: true,
+          to: false,
+        }),
+        expect.objectContaining({
+          exchange: 'hyperliquid',
+          from: false,
+          to: true,
+        }),
+      ]);
+      expect((rows[0].at as Date).getTime()).toBeGreaterThanOrEqual(before);
+    });
+
+    it('journals a switch that never had a value as coming from null', async () => {
+      const { id, token } = await account({ hyperliquid: {} });
+
+      await switchTo(token, true).expect(200);
+
+      expect(await journalOf(id)).toEqual([
+        expect.objectContaining({ from: null, to: true }),
+      ]);
+    });
+
+    it('journals nothing for a switch refused', async () => {
+      const { id, token } = await account();
+
+      await switchTo(token, true, 'binance').expect(404);
+
+      expect(await journalOf(id)).toEqual([]);
+    });
+
+    it('still switches when the journal fails, and logs what is missing', async () => {
+      const { id, token } = await account();
+      // `mockRestore` efface les appels relevés : ils se lisent avant.
+      let logged = '';
+      const errors = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const failing = jest
+        .spyOn(switchModel, 'create')
+        .mockRejectedValueOnce(new Error('journal unavailable'));
+
+      try {
+        await switchTo(token, false).expect(200);
+      } finally {
+        logged = errors.mock.calls.map((call) => String(call[0])).join('\n');
+        failing.mockRestore();
+        errors.mockRestore();
+      }
+
+      expect(logged).toContain('Exchange switch NOT journaled');
+      expect(logged).toContain('hyperliquid true → false');
+      expect(logged).toContain('journal unavailable');
+      const stored = await userModel.findById(id).lean();
+      expect(stored?.tradingSettings).toEqual({
+        hyperliquid: { enabled: false },
+      });
+    });
+  });
+
+  describe('deleting an account', () => {
+    it('removes the history of its pairs and of its switch with them', async () => {
+      const { id, token } = await account();
+      const record = await create(token);
+      await server()
+        .put(`/pairs/${record.id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ pair: { ...PAIR, ratio: 7 }, expectedVersion: 1 })
+        .expect(200);
+      await server()
+        .patch('/exchanges/hyperliquid')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ enabled: false })
+        .expect(200);
+      expect(await versionModel.countDocuments({ ownerId: id })).toBe(1);
+      expect(await switchModel.countDocuments({ ownerId: id })).toBe(1);
+      const wallet = (await userModel.findById(id).lean())?.walletAddress;
+
+      await server()
+        .delete(`/internal/users/by-wallet/${wallet}`)
+        .set(
+          'Authorization',
+          `Bearer ${generateServiceToken(process.env.JWT_SERVICE_SECRET!, ['users:write'])}`,
+        )
+        .expect(200);
+
+      expect(await pairModel.countDocuments({ ownerId: id })).toBe(0);
+      expect(await versionModel.countDocuments({ ownerId: id })).toBe(0);
+      expect(await switchModel.countDocuments({ ownerId: id })).toBe(0);
     });
   });
 
@@ -633,6 +1010,8 @@ describe('Pairs (e2e)', () => {
   });
 
   describe('the migration', () => {
+    afterEach(() => dropLegacyAccounts());
+
     const btc = { name: 'BTC', ratio: 5, enabled: true, interval: '240' };
     const eth = {
       name: 'ETH',
@@ -679,8 +1058,17 @@ describe('Pairs (e2e)', () => {
       expect(records.map((r) => r.name)).toEqual(['ETH', 'BTC']);
       expect(records.every((r) => r.version === 1)).toBe(true);
 
-      // Ce que lisent le bot et l'app n'a pas bougé, objet vide compris.
-      expect(await readSettings()).toEqual(before);
+      // Ce que lit l'app n'a pas bougé, objet vide compris ; chaque paire y
+      // gagne seulement son `id` et sa `version` (BotPair, contrat 0.49.0).
+      expect(await readSettings()).toEqual({
+        hyperliquid: {
+          enabled: true,
+          pairs: [
+            { ...eth, id: records[0].id, version: 1 },
+            { ...btc, id: records[1].id, version: 1 },
+          ],
+        },
+      });
 
       const again = await migration.run(true);
       expect(again.find((o) => o.plan.userId === id)?.status).toBe('nothing');

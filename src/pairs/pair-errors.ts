@@ -69,6 +69,27 @@ export function pairsFull(): ConflictException {
   return new ConflictException(body);
 }
 
+/**
+ * Le refus de `/internal/users` quand un compte garde des paires à l'ancien
+ * emplacement : elles n'ont ni `id` ni `version`, que le bot reçoit depuis le
+ * 2026-12-10. Le message nomme chaque compte, et dit ce que fait le bot d'ici
+ * là — c'est lui qui l'écrit dans ses alertes.
+ */
+export function pairsNotMigratedForBot(
+  accounts: readonly { username: string; count: number }[],
+): ConflictException {
+  const named = accounts
+    .map(({ username, count }) => `${username} (${count})`)
+    .join(', ');
+  const body: PairsNotMigrated = {
+    code: 'PAIRS_NOT_MIGRATED',
+    message:
+      `Account(s) still keeping pairs in tradingSettings, without id or version: ${named}. ` +
+      'Run `npm run migrate:pairs`; until then the bot keeps the last list it read.',
+  };
+  return new ConflictException(body);
+}
+
 export function pairsNotMigrated(count: number): ConflictException {
   const body: PairsNotMigrated = {
     code: 'PAIRS_NOT_MIGRATED',

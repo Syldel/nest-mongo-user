@@ -22,9 +22,11 @@ export class InternalUsersController {
   ) {}
 
   /**
-   * Ce que le bot lit à chaque synchronisation : les comptes, leurs paires
-   * assemblées dans `tradingSettings` sous la forme `IExchange` d'avant
-   * l'étape 5a, sans `id` ni `version` — le bot ne change pas.
+   * Ce que le bot lit avant chaque passage : les comptes, leurs paires
+   * assemblées dans `tradingSettings`, chacune avec son `id` et sa `version`
+   * depuis le 2026-12-10 (`BotPair`, trading-shared-types 0.49.0). Refusé en
+   * entier (`409 PAIRS_NOT_MIGRATED`) tant qu'un compte garde des paires à
+   * l'ancien emplacement : voir `PairsService.viewsOf`.
    */
   @ServiceAccess('users:read')
   @Get()

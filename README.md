@@ -146,11 +146,34 @@ exchange answers `409 PAIR_NAME_TAKEN`. The contract — types, error bodies and
 too — is `exchange-pairs.ts` in `@syldel/trading-shared-types`.
 
 `GET /auth/me` and `GET /internal/users` still serve the pairs inside `tradingSettings.<exchange>.pairs`,
-in the exact `IExchangePair` shape: the bot did not change.
+in the `IExchangePair` shape plus, since 2026-12-10 (contract 0.49.0, `BotPair`), each pair's `id` and
+`version`: the bot will record which version of which pair a decision was taken with.
 
 A pair may carry the library document its strategy was taken from (`provenance`: `strategyId`, `version`,
 `name`, contract 0.43.0). `GET /pairs` returns it; `tradingSettings`, hence the bot, never does
-(`exchangePairOf`). A write without it unlinks the pair.
+(`botPairOf`). A write without it unlinks the pair.
+
+#### The history of the pairs (since 2026-12-10)
+
+Step 2 of the bot's trade history (`hyperliquid-mobile/docs/roadmap.md`). Nothing reads it yet: it records.
+
+- **`pair_versions`**: every version a write replaces or a deletion removes, copied whole (strategy and
+  provenance included), with the period it was the current one — from its `storedAt` to `validTo` — and
+  `endedBy` (`replaced` or `deleted`). The current version stays in `pairs`. The model is SQL Server's
+  system-versioned temporal tables (`src/pairs/pair-version.schema.ts`).
+- **`exchange_switches`**: one row per accepted `PATCH /exchanges/:exchange`, with the value before it
+  (`from`, `null` when there was none) and after it (`to`).
+
+**Neither ever blocks the write.** The history is written after the pair or the switch, and a failure is
+logged as an error (a lost pair version with its whole content) instead of refusing the write: disabling a
+pair must never depend on its history. A lost row shows: the versions of a pair follow each other without a
+gap, and a switch row's `from` is the previous row's `to`. History starts at deployment: a pair at version 7
+then has no archive for versions 1 to 6. Deleting an account removes its history with its pairs.
+
+Proven by mutation on 2026-12-10: skipping an archive, the journal or the bot refusal, letting an archive or
+journal failure through, ending a period at another instant, reading the switch after the write, keeping the
+pair `_id` in the archive, dropping the unique index or keeping the history on account deletion: each of the 15
+mutations fails at least one test of `test/pairs.e2e-spec.ts` or of the assembly spec.
 
 **This service depends on `@syldel/trading-shared-types` for the account contract only.** Its catalogue
 and the validation of what a strategy means belong to the bot; `src/testing/shared-types-imports.spec.ts`
@@ -176,8 +199,11 @@ npm run migrate:pairs -- --apply  # writes it
 
 All or nothing per account: a single refused pair (an older shape, a duplicate name) leaves the account
 untouched, and the output names why. Nothing is rewritten or dropped. It can be run again. Until an
-account is migrated, its pairs are still served from `tradingSettings` (the bot never sees zero pairs) and
-every pair write is refused with `409 PAIRS_NOT_MIGRATED`. ⚠️ That fallback goes once production is migrated.
+account is migrated, `/auth/me` still serves its pairs from `tradingSettings` and every pair write is refused
+with `409 PAIRS_NOT_MIGRATED`. **`/internal/users` refuses the whole list** with the same code, naming each
+such account, since 2026-12-10: those pairs have no `id` nor `version`, and the bot keeps the last list it
+read rather than silently losing an account. ⚠️ The `/auth/me` fallback goes with the cleanup of
+[docs/deploy-2026-12.md](docs/deploy-2026-12.md).
 
 In production, in this order: deploy the service, run the migration with the production URI, then ship the
 app ([docs/deploy-2026-12.md](docs/deploy-2026-12.md)). An older app build fails loudly on `410` at its first save.
