@@ -69,6 +69,10 @@ const ALLOWED_VALUE_IMPORTS: readonly string[] = [
   // copie et pose l'origine ; il contrôle la copie avec
   // `checkStrategyLibraryDocument`, déjà admis plus haut.
   'checkMarketplaceImport',
+  // Les décisions réelles du bot (`bot-decision.ts`), étape 4a, contrat
+  // 0.54.0 : la forme et la taille d'un envoi, et la concordance de la cause
+  // avec sa trace. Le contenu d'une trace n'est pas jugé : il vient du bot.
+  'checkBotDecisionBatch',
 ];
 
 const IMPORT_RE =

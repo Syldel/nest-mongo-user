@@ -26,6 +26,7 @@ import { User } from '../users/user.schema';
 import { Pair } from './pair.schema';
 import { PairVersion, type PairVersionEnd } from './pair-version.schema';
 import { ExchangeSwitchEntry } from './exchange-switch.schema';
+import { BotDecisionsService } from './bot-decisions.service';
 import {
   invalidPair,
   pairNameTaken,
@@ -75,6 +76,7 @@ export class PairsService implements OnModuleInit {
     private readonly versionModel: Model<PairVersion>,
     @InjectModel(ExchangeSwitchEntry.name)
     private readonly switchModel: Model<ExchangeSwitchEntry>,
+    private readonly decisionsService: BotDecisionsService,
   ) {}
 
   /**
@@ -456,6 +458,8 @@ export class PairsService implements OnModuleInit {
     const result = await this.pairModel.deleteMany({ ownerId }).exec();
     await this.versionModel.deleteMany({ ownerId }).exec();
     await this.switchModel.deleteMany({ ownerId }).exec();
+    // Les décisions du bot (étape 4a) nomment ces paires : elles partent avec elles.
+    await this.decisionsService.removeAllOf(ownerId);
     return result.deletedCount;
   }
 

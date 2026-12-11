@@ -175,6 +175,29 @@ journal failure through, ending a period at another instant, reading the switch 
 pair `_id` in the archive, dropping the unique index or keeping the history on account deletion: each of the 15
 mutations fails at least one test of `test/pairs.e2e-spec.ts` or of the assembly spec.
 
+#### The bot's decisions (since 2026-12-11)
+
+Step 4a of the bot's trade history. The bot sends here each order it sends at market on a signal — an entry,
+an exit — with why it took it: the cause, the trace of the rule as its engine read it on the decision candle,
+the `oid` of each attempt and what filled. The contract is `BotDecision` in `@syldel/trading-shared-types`
+(`bot-decision.ts`), which says why it is stored rather than recomputed: Hyperliquid keeps 5,000 candles.
+
+- **`POST /internal/bot-decisions`**, batches of 1 to 100, with a service token of scope `decisions:write`
+  and nothing else: the token that reads the accounts cannot write here, and this one reads nothing. No read
+  route yet (step 5).
+- **`bot_decisions`**: one document per decision, its `id` stored as `decisionId` under a unique index, plus
+  `receivedAt` — the gap with `sentAt` shows a delayed send.
+- **A decision sent again is not an error.** The bot keeps what was not acknowledged and sends it again; a
+  known `id` is counted in `duplicates` (`201 { stored, duplicates }`), never stored twice.
+- **A faulty batch is refused whole** (`400 INVALID_BOT_DECISIONS`, with the issues and the place of each
+  decision at fault), by `checkBotDecisionBatch`: shape, size, and that the trace matches the cause. What a
+  rule means is not judged here — it belongs to the bot.
+- Deleting an account removes its decisions with its pairs.
+
+Proven by mutation on 2026-12-11: an ordered insert (a duplicate stops the rest of the batch), keeping the
+decisions on account deletion, accepting the token that reads accounts, storing a faulty batch: each of the 4
+mutations fails at least one test of `test/bot-decisions.e2e-spec.ts`.
+
 **This service depends on `@syldel/trading-shared-types` for the account contract only.** Its catalogue
 and the validation of what a strategy means belong to the bot; `src/testing/shared-types-imports.spec.ts`
 lists the only values that may be imported.
