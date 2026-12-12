@@ -115,12 +115,42 @@ describe('Bot decisions (e2e)', () => {
     );
   });
 
+  // Un ordre sans réponse claire (0.55.0) : `0` ou `false` affirmeraient que
+  // rien n'a été rempli, un champ absent ne dirait rien.
+  it('stores an unknown result as null, not as zero nor as a missing field', async () => {
+    const sent = decision({
+      orders: [],
+      filledBase: null,
+      fullyFilled: null,
+    } as Partial<BotDecision>);
+
+    await post({ decisions: [sent] }).expect(201);
+
+    const stored = await decisionModel.collection.findOne({
+      decisionId: sent.id,
+    });
+    expect(stored).toHaveProperty('filledBase', null);
+    expect(stored).toHaveProperty('fullyFilled', null);
+    expect(stored).toMatchObject({ orders: [], cause: sent.cause });
+  });
+
+  it('refuses a result that is unknown by half, or left out', async () => {
+    const half = decision({ filledBase: null } as Partial<BotDecision>);
+    // JSON efface une clé `undefined` : le champ n'arrive pas.
+    const without = { ...decision(), filledBase: undefined };
+
+    for (const faulty of [half, without]) {
+      const res = await post({ decisions: [faulty] }).expect(400);
+      expect(res.body).toMatchObject({ code: 'INVALID_BOT_DECISIONS' });
+    }
+  });
+
   // Le bot renvoie ce qui n'a pas été acquitté : une réponse perdue après une
   // écriture faite ne doit pas ranger la décision deux fois.
   it('counts a decision sent again as a duplicate, and stores the new ones of the batch', async () => {
     const first = decision();
     await post({ decisions: [first] }).expect(201);
-    const second = decision({ action: 'exit', side: 'LONG' } as never);
+    const second = decision({ action: 'exit', side: 'LONG' });
     const exit = {
       ...second,
       cause: { kind: 'exit-rule', decidedAt: T0 },

@@ -192,7 +192,13 @@ the `oid` of each attempt and what filled. The contract is `BotDecision` in `@sy
 - **A faulty batch is refused whole** (`400 INVALID_BOT_DECISIONS`, with the issues and the place of each
   decision at fault), by `checkBotDecisionBatch`: shape, size, and that the trace matches the cause. What a
   rule means is not judged here — it belongs to the bot.
+- **An unknown result is stored as `null`** on both `filledBase` and `fullyFilled` (shared types 0.55.0, since
+  2026-12-12): the bot sent the order and never got a clear answer. Never `0` or `false`, which would state that
+  nothing filled; a `null` on one of the two only is refused.
 - Deleting an account removes its decisions with its pairs.
+
+⚠️ Deploy this service **before** a bot on shared types 0.55.0: an older one refuses a decision with an unknown
+result (400), and the bot drops what is refused.
 
 Proven by mutation on 2026-12-11: an ordered insert (a duplicate stops the rest of the batch), keeping the
 decisions on account deletion, accepting the token that reads accounts, storing a faulty batch: each of the 4

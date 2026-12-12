@@ -70,11 +70,17 @@ export class BotDecisionEntry {
   @Prop({ type: MongooseSchema.Types.Mixed, required: true })
   orders: unknown;
 
-  @Prop({ required: true })
-  filledBase: string;
+  /**
+   * `null` sur les deux : le bot n'a jamais su ce que son ordre était devenu
+   * (types partagés 0.55.0). Sans `required`, qui refuserait ce `null` : c'est
+   * `checkBotDecisionBatch`, avant d'écrire, qui refuse un champ absent ou un
+   * `null` sur un seul des deux.
+   */
+  @Prop({ type: String, default: null })
+  filledBase: string | null;
 
-  @Prop({ required: true })
-  fullyFilled: boolean;
+  @Prop({ type: Boolean, default: null })
+  fullyFilled: boolean | null;
 
   @Prop({ required: true })
   sharedTypesVersion: string;
