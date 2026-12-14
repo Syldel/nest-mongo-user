@@ -95,6 +95,14 @@ The `mongod` binary is downloaded once by `npm install` into `node_modules/.cach
 (a ~820 MB zip on Windows, 74 MB once extracted; about 80 MB on macOS, 130 MB on Linux). An install with
 `--ignore-scripts` skips it: run `node node_modules/mongodb-memory-server/postinstall.js` to fetch it.
 
+The MongoDB version is pinned in `package.json` (`config.mongodbMemoryServer.version`). Without the pin, an
+upgrade of `mongodb-memory-server` silently changes the database the tests run on: 12.0.0 moves its
+default from 8.2.6 to 8.3.16, untested here. Changing the pin downloads the new binary.
+
+⚠️ The pin does not match Atlas yet: the cluster runs **8.0.40** (read in the Atlas console on 2026-12-14),
+older than the 8.2.6 of the tests. A feature added after 8.0 would pass the e2e tests and fail on Atlas.
+The pin should follow the Atlas version, and be checked again whenever Atlas upgrades the cluster.
+
 `test:e2e` runs Jest with `--experimental-vm-modules`. Since the driver 7.8.0 (2026-11-05), the MongoDB
 client loads its `os` adapter with a dynamic `import()`, which Jest refuses without that flag. The
 driver swallows the failure and sends an empty client metadata document, and the server rejects the
