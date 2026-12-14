@@ -122,7 +122,7 @@ describe('Bot decisions (e2e)', () => {
       orders: [],
       filledBase: null,
       fullyFilled: null,
-    } as Partial<BotDecision>);
+    });
 
     await post({ decisions: [sent] }).expect(201);
 
@@ -135,7 +135,7 @@ describe('Bot decisions (e2e)', () => {
   });
 
   it('refuses a result that is unknown by half, or left out', async () => {
-    const half = decision({ filledBase: null } as Partial<BotDecision>);
+    const half = decision({ filledBase: null });
     // JSON efface une clé `undefined` : le champ n'arrive pas.
     const without = { ...decision(), filledBase: undefined };
 
