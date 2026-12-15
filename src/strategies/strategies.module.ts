@@ -8,11 +8,8 @@ import {
   PublishedStrategyVersion,
   PublishedStrategyVersionSchema,
 } from './published-strategy.schema';
-import {
-  STRATEGIES_CONNECTION,
-  Strategy,
-  StrategySchema,
-} from './strategy.schema';
+import { Strategy, StrategySchema } from './strategy.schema';
+import { WORKSPACE_CONNECTION } from '../database/workspace-connection';
 import { StrategiesController } from './strategies.controller';
 import { StrategiesService } from './strategies.service';
 
@@ -21,9 +18,10 @@ import { StrategiesService } from './strategies.service';
  * venir (`hyperliquid-mobile/docs/strategies/strategy-model.md`, « Un module
  * organisé comme un service à venir ») :
  *
- * - **sa propre base**, par la connexion `STRATEGIES_CONNECTION` ouverte dans
- *   `AppModule` ; le _watcher_ des comptes ne la voit pas, ce qui est voulu :
- *   une stratégie de la bibliothèque n'est pas exécutée ;
+ * - **la base `workspace`**, par la connexion `WORKSPACE_CONNECTION` ouverte
+ *   dans `AppModule`, que les charts partageront ; le _watcher_ des comptes ne
+ *   la voit pas, ce qui est voulu : une stratégie de la bibliothèque n'est pas
+ *   exécutée ;
  * - **rien n'est importé du reste que l'authentification** : le garde du
  *   jeton, et depuis la marketplace (étape 5e) les droits du compte, par
  *   `PermissionsModule` — l'interface « ce compte a-t-il ce droit ? » que la
@@ -44,7 +42,7 @@ import { StrategiesService } from './strategies.service';
           schema: PublishedStrategyVersionSchema,
         },
       ],
-      STRATEGIES_CONNECTION,
+      WORKSPACE_CONNECTION,
     ),
     UserAuthModule,
     PermissionsModule,

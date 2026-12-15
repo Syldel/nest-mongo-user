@@ -2,7 +2,8 @@ import {
   databaseNameOf,
   MONGO_DEFAULT_DATABASE,
   requireDatabaseTarget,
-  requireStrategiesDatabase,
+  requireWorkspaceDatabase,
+  retiredDatabaseVariableWarning,
 } from './database-target';
 
 /**
@@ -127,39 +128,42 @@ describe('requireDatabaseTarget', () => {
   });
 });
 
-describe('requireStrategiesDatabase', () => {
-  it('lets development use its own library database', () => {
+describe('requireWorkspaceDatabase', () => {
+  it('lets development use its own workspace database', () => {
     expect(
-      requireStrategiesDatabase(
-        'strategies-dev',
+      requireWorkspaceDatabase(
+        'workspace-dev',
         'nest-mongo-user-dev',
         'development',
       ),
-    ).toBe('strategies-dev');
+    ).toBe('workspace-dev');
   });
 
-  it('lets the production use its library database', () => {
+  it('lets the production use its workspace database', () => {
     expect(
-      requireStrategiesDatabase('strategies', 'nest-mongo-user', 'production'),
-    ).toBe('strategies');
+      requireWorkspaceDatabase('workspace', 'nest-mongo-user', 'production'),
+    ).toBe('workspace');
   });
 
   // Un repli sur la base des comptes défairait la séparation sans le dire.
   it('stops the service when the variable is missing, naming it', () => {
     for (const missing of [undefined, '', '  ']) {
       expect(() =>
-        requireStrategiesDatabase(
-          missing,
-          'nest-mongo-user-dev',
-          'development',
-        ),
-      ).toThrow(/STRATEGIES_DATABASE is not defined/);
+        requireWorkspaceDatabase(missing, 'nest-mongo-user-dev', 'development'),
+      ).toThrow(/WORKSPACE_DATABASE is not defined/);
     }
+  });
+
+  // Un déploiement qui n'a que l'ancienne variable doit dire laquelle poser à la place.
+  it('names the variable it replaced when it is missing', () => {
+    expect(() =>
+      requireWorkspaceDatabase(undefined, 'nest-mongo-user', 'production'),
+    ).toThrow(/replaced STRATEGIES_DATABASE on 2026-12-15/);
   });
 
   it('refuses the database of the accounts', () => {
     expect(() =>
-      requireStrategiesDatabase(
+      requireWorkspaceDatabase(
         'nest-mongo-user-dev',
         'nest-mongo-user-dev',
         'development',
@@ -169,8 +173,8 @@ describe('requireStrategiesDatabase', () => {
 
   it('refuses a production database outside production', () => {
     expect(() =>
-      requireStrategiesDatabase(
-        'strategies',
+      requireWorkspaceDatabase(
+        'workspace',
         'nest-mongo-user-dev',
         'development',
       ),
@@ -179,15 +183,31 @@ describe('requireStrategiesDatabase', () => {
 
   it('refuses a development database in production', () => {
     expect(() =>
-      requireStrategiesDatabase('strategies-dev', 'test', 'production'),
+      requireWorkspaceDatabase('workspace-dev', 'test', 'production'),
     ).toThrow(/from a production process/);
   });
 
   it('refuses what is not a database name', () => {
-    for (const name of ['strategies/dev', 'strategies.dev', 'a'.repeat(64)]) {
+    for (const name of ['workspace/dev', 'workspace.dev', 'a'.repeat(64)]) {
       expect(() =>
-        requireStrategiesDatabase(name, 'nest-mongo-user-dev', 'development'),
+        requireWorkspaceDatabase(name, 'nest-mongo-user-dev', 'development'),
       ).toThrow(/is not a database name/);
     }
+  });
+});
+
+describe('retiredDatabaseVariableWarning', () => {
+  // Renommée le 2026-12-15 : une variable qu'on croit encore lue se retire au lieu de vieillir.
+  it('names the old variable, its value and its replacement when it is still set', () => {
+    const warning = retiredDatabaseVariableWarning('strategies');
+
+    expect(warning).toContain(
+      'STRATEGIES_DATABASE ("strategies") is no longer read',
+    );
+    expect(warning).toContain('WORKSPACE_DATABASE');
+  });
+
+  it('says nothing once it is removed', () => {
+    expect(retiredDatabaseVariableWarning(undefined)).toBeNull();
   });
 });

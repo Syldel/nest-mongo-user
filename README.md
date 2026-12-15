@@ -33,7 +33,7 @@ Create a .env file in the root directory:
 ```
 PORT=3000
 MONGO_URI=mongodb+srv://mongo-user-dev:<password>@<cluster host>/nest-mongo-user-dev?retryWrites=true&w=majority
-STRATEGIES_DATABASE=strategies-dev
+WORKSPACE_DATABASE=workspace-dev
 JWT_USER_SECRET=<64 hex characters>
 JWT_SERVICE_SECRET=<64 hex characters, another one>
 JWT_EXPIRES_IN=1h
@@ -47,11 +47,18 @@ JWT_EXPIRES_IN=1h
 | local development (`.env`)        | `nest-mongo-user-dev`  | `mongo-user-dev`, `readWrite` on that database only |
 | e2e tests (`npm run test:e2e`)    | `nest-mongo-user-test`, in memory | —                                      |
 
-The strategy library has a database of its own (since 2026-12-01), opened with the same `MONGO_URI` under
-the name `STRATEGIES_DATABASE`: `strategies-dev` in development, `strategies` in production,
-`strategies-test` in the e2e tests. The service refuses to start without it, on the accounts' database, or
-outside the same `-dev`/`-test` rule. The Atlas user needs `readWrite` on it too (`mongo-user-dev` on
-`strategies-dev`).
+What the user writes and the bot never reads — the strategy library, the marketplace, and the watchlist
+charts to come — lives in a database of its own, the **workspace**, opened with the same `MONGO_URI` under
+the name `WORKSPACE_DATABASE`: `workspace-dev` in development, `workspace` in production, `workspace-test`
+in the e2e tests. The service refuses to start without it, on the accounts' database, or outside the same
+`-dev`/`-test` rule. The Atlas user needs `readWrite` on it too (`mongo-user-dev` on `workspace-dev`). What
+the bot runs or writes (accounts, pairs, decisions) stays in the accounts' database, with the sealed agent
+keys.
+
+Until 2026-12-15 that database was `strategies` (`STRATEGIES_DATABASE`). It was renamed to receive the
+charts and **started empty**, the user's decision at a stage with no data worth keeping: nothing was
+copied, and the old variable is no longer read (the service warns when it is still set). The procedure:
+[docs/deploy-2026-12.md](docs/deploy-2026-12.md#5-la-base-workspace-étape-4a).
 
 Until 2026-12-08 the production `MONGO_URI` named no database, so the driver opened `test`. Its accounts were
 copied to `nest-mongo-user`, and `test` keeps the old ones as a fallback for two to four weeks
@@ -69,10 +76,10 @@ The service now checks the database before connecting (`src/database/database-ta
 
 The maintenance scripts (`set:agent-key`, `set:roles`, `unlock:login`, `migrate:pairs`) boot the same module, so they follow the same
 rule. To run one against production on purpose, say so in the command, with the production URI and the
-production library. Close that terminal afterwards: the variables stay set in it.
+production workspace. Close that terminal afterwards: the variables stay set in it.
 
 ```powershell
-$env:NODE_ENV='production'; $env:MONGO_URI='<production URI>'; $env:STRATEGIES_DATABASE='strategies'; npm run set:agent-key
+$env:NODE_ENV='production'; $env:MONGO_URI='<production URI>'; $env:WORKSPACE_DATABASE='workspace'; npm run set:agent-key
 ```
 
 ⚠️ Isolating the database does not isolate the exchange: the dev copy of an account keeps its sealed
@@ -249,7 +256,7 @@ app ([docs/deploy-2026-12.md](docs/deploy-2026-12.md)). An older app build fails
 ### Strategy library (since 2026-12-01)
 
 The user's strategies, stored by the app and synchronised between devices (step 5b of
-`hyperliquid-mobile/docs/strategies/strategy-model.md`). The `strategies` module keeps its own database and
+`hyperliquid-mobile/docs/strategies/strategy-model.md`). The `strategies` module keeps the workspace database and
 imports nothing from the accounts but the auth guard, so that it can become a service of its own one day.
 
 | Route                                      | Body → answer                                             |

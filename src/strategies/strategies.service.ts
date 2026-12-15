@@ -11,7 +11,8 @@ import {
   type StrategyLibraryRecord,
   type StrategyLibraryWrite,
 } from '@syldel/trading-shared-types';
-import { STRATEGIES_CONNECTION, Strategy } from './strategy.schema';
+import { Strategy } from './strategy.schema';
+import { WORKSPACE_CONNECTION } from '../database/workspace-connection';
 import {
   invalidStrategyDocument,
   staleStrategyVersion,
@@ -52,7 +53,7 @@ export class StrategiesService implements OnModuleInit {
   >;
 
   constructor(
-    @InjectModel(Strategy.name, STRATEGIES_CONNECTION)
+    @InjectModel(Strategy.name, WORKSPACE_CONNECTION)
     private readonly strategyModel: Model<Strategy>,
   ) {
     this.store = new VersionedDocumentStore({

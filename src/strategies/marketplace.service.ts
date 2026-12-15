@@ -28,7 +28,7 @@ import {
   stalePublishSource,
   unknownPublishedStrategy,
 } from './strategy-errors';
-import { STRATEGIES_CONNECTION } from './strategy.schema';
+import { WORKSPACE_CONNECTION } from '../database/workspace-connection';
 
 /** Ce que rend une publication, et si elle a créé une version. */
 export interface PublishOutcome {
@@ -67,7 +67,7 @@ export class MarketplaceService implements OnModuleInit {
   private readonly logger = new Logger(MarketplaceService.name);
 
   constructor(
-    @InjectModel(PublishedStrategyVersion.name, STRATEGIES_CONNECTION)
+    @InjectModel(PublishedStrategyVersion.name, WORKSPACE_CONNECTION)
     private readonly publishedModel: Model<PublishedStrategyVersion>,
     private readonly strategies: StrategiesService,
   ) {}

@@ -6,13 +6,6 @@ import {
 } from '@syldel/trading-shared-types';
 
 /**
- * Le nom de la connexion du module `strategies`, ouverte sur sa propre base
- * (`STRATEGIES_DATABASE`). Tout modèle et toute injection du module le
- * nomment : un modèle enregistré sans lui irait dans la base des comptes.
- */
-export const STRATEGIES_CONNECTION = 'strategies';
-
-/**
  * La version publiée dont une copie est issue (`StrategyForkOrigin`, étape
  * 5e). Un sous-schéma explicite, `_id: false`, chaque champ requis : un
  * `forkedFrom` partiel est refusé à l'écriture au lieu d'être rangé à moitié.

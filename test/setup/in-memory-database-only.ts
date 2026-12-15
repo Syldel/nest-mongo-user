@@ -17,11 +17,11 @@ if (!/^mongodb:\/\/127\.0\.0\.1:\d+\/nest-mongo-user-test(\?|$)/.test(uri)) {
   );
 }
 
-// La bibliothèque ouvre une seconde base sur le même `mongod` : elle doit être
+// La base `workspace` est une seconde base sur le même `mongod` : elle doit être
 // celle de test, sans quoi un `.env` de développement fournirait la sienne.
-if (process.env.STRATEGIES_DATABASE !== 'strategies-test') {
+if (process.env.WORKSPACE_DATABASE !== 'workspace-test') {
   throw new Error(
-    'The e2e tests store the strategy library only in "strategies-test", set by ' +
+    'The e2e tests store the workspace only in "workspace-test", set by ' +
       'test/setup/mongo-memory.global-setup.ts. Run them with `npm run test:e2e`.',
   );
 }

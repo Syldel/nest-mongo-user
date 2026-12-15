@@ -15,7 +15,7 @@ import {
 } from '@syldel/trading-shared-types';
 import { AppModule } from '../src/app.module';
 import { User } from '../src/users/user.schema';
-import { STRATEGIES_CONNECTION } from '../src/strategies/strategy.schema';
+import { WORKSPACE_CONNECTION } from '../src/database/workspace-connection';
 import { PublishedStrategyVersion } from '../src/strategies/published-strategy.schema';
 import { generateServiceToken, generateUserToken } from './helpers/jwt.helper';
 
@@ -146,7 +146,7 @@ describe('Marketplace (e2e)', () => {
 
     userModel = app.get(getModelToken(User.name));
     publishedModel = app.get(
-      getModelToken(PublishedStrategyVersion.name, STRATEGIES_CONNECTION),
+      getModelToken(PublishedStrategyVersion.name, WORKSPACE_CONNECTION),
     );
   });
 
@@ -158,7 +158,7 @@ describe('Marketplace (e2e)', () => {
     const ids = mine.map((user) => String(user._id));
     await publishedModel.deleteMany({ authorId: { $in: ids } });
     await app
-      .get<Model<unknown>>(getModelToken('Strategy', STRATEGIES_CONNECTION))
+      .get<Model<unknown>>(getModelToken('Strategy', WORKSPACE_CONNECTION))
       .deleteMany({ ownerId: { $in: ids } });
     await userModel.deleteMany({ username: /^market-e2e-/ });
     await app.close();
@@ -623,7 +623,7 @@ describe('Marketplace (e2e)', () => {
       .send(body);
 
   const strategyModel = () =>
-    app.get<Model<unknown>>(getModelToken('Strategy', STRATEGIES_CONNECTION));
+    app.get<Model<unknown>>(getModelToken('Strategy', WORKSPACE_CONNECTION));
 
   /** Ce que le compte range sous cet `id`, relu par la liste. */
   const stored = async (token: string, id: string) =>

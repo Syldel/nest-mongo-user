@@ -11,10 +11,8 @@ import {
 } from '@syldel/trading-shared-types';
 import { AppModule } from './../src/app.module';
 import { User } from '../src/users/user.schema';
-import {
-  STRATEGIES_CONNECTION,
-  Strategy,
-} from '../src/strategies/strategy.schema';
+import { Strategy } from '../src/strategies/strategy.schema';
+import { WORKSPACE_CONNECTION } from '../src/database/workspace-connection';
 import { generateServiceToken, generateUserToken } from './helpers/jwt.helper';
 
 /**
@@ -127,9 +125,7 @@ describe('Strategy library (e2e)', () => {
     await app.init();
 
     userModel = app.get(getModelToken(User.name));
-    strategyModel = app.get(
-      getModelToken(Strategy.name, STRATEGIES_CONNECTION),
-    );
+    strategyModel = app.get(getModelToken(Strategy.name, WORKSPACE_CONNECTION));
   });
 
   afterAll(async () => {
@@ -146,15 +142,15 @@ describe('Strategy library (e2e)', () => {
 
   describe('its own database', () => {
     // Le module s'organise comme un service à venir : sa base n'est pas celle des comptes.
-    it('stores the library in the strategies database, apart from the accounts', async () => {
+    it('stores the library in the workspace database, apart from the accounts', async () => {
       const { token } = await account();
       await store(token);
 
-      const strategies = app.get<Connection>(
-        getConnectionToken(STRATEGIES_CONNECTION),
+      const workspace = app.get<Connection>(
+        getConnectionToken(WORKSPACE_CONNECTION),
       );
       const accounts = app.get<Connection>(getConnectionToken());
-      expect(strategies.db!.databaseName).toBe('strategies-test');
+      expect(workspace.db!.databaseName).toBe('workspace-test');
       expect(accounts.db!.databaseName).toBe('nest-mongo-user-test');
       const accountCollections = await accounts.db!.listCollections().toArray();
       expect(accountCollections.map((c) => c.name)).not.toContain('strategies');
