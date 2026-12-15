@@ -275,6 +275,12 @@ imports nothing from the accounts but the auth guard, so that it can become a se
   to the bot. The contract is `strategy-library.ts` in `@syldel/trading-shared-types`.
 - Deleting an account (`DELETE /internal/users/by-wallet/:wallet`, outside production) removes its whole
   library, traces included.
+- **The mechanism is shared since 2026-12-15** (`src/versioned-documents/versioned-document-store.ts`): the
+  single conditional write, the creation as an insert, the traces, the limit and the owner check, so that the
+  watchlist charts to come do not copy them (step 2 of `hyperliquid-mobile/docs/watchlist/account-sync.md`).
+  `StrategiesService` keeps what is the library's own: its contract checks, the words of its refusals, and
+  `forkedFrom`. `test/versioned-document-store.e2e-spec.ts` proves the mechanism on a collection that is not
+  the library.
 
 ### Marketplace (since 2026-12-02)
 

@@ -1,11 +1,6 @@
-import {
-  Injectable,
-  Logger,
-  OnModuleInit,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import type { Model, QueryFilter, UpdateQuery } from 'mongoose';
+import type { Model } from 'mongoose';
 import {
   checkForkedFromChange,
   checkStrategyLibraryExpectedVersion,
@@ -27,6 +22,7 @@ import {
   toStrategyRecord,
   versionParamOf,
 } from './strategy-record';
+import { VersionedDocumentStore } from '../versioned-documents/versioned-document-store';
 
 /**
  * La bibliothèque des stratégies du compte (étape 5b). Le contrat, ses routes
@@ -38,6 +34,11 @@ import {
  * les deux. Une création (version attendue 0) est un `insert`, que l'index
  * unique refuse si l'`id` existe déjà.
  *
+ * Ce mécanisme est commun depuis le 2026-12-15 (`VersionedDocumentStore`),
+ * pour servir aussi les charts de la watchlist. Ce service garde ce qui est
+ * propre aux stratégies : le contrat et ses contrôles, les mots des refus,
+ * l'origine d'une copie de la marketplace.
+ *
  * Le module ne lit rien des comptes : le propriétaire est le `sub` du jeton,
  * et rien ici ne vérifie qu'il désigne un utilisateur existant — c'est le
  * travail du garde, qui a vérifié la signature.
@@ -45,11 +46,27 @@ import {
 @Injectable()
 export class StrategiesService implements OnModuleInit {
   private readonly logger = new Logger(StrategiesService.name);
+  private readonly store: VersionedDocumentStore<
+    Strategy,
+    StrategyLibraryRecord
+  >;
 
   constructor(
     @InjectModel(Strategy.name, STRATEGIES_CONNECTION)
     private readonly strategyModel: Model<Strategy>,
-  ) {}
+  ) {
+    this.store = new VersionedDocumentStore({
+      model: strategyModel,
+      idField: 'strategyId',
+      limit: MAX_STRATEGY_LIBRARY_DOCUMENTS,
+      toRecord: toStrategyRecord,
+      logger: this.logger,
+      label: 'Strategy',
+      describe: (stored) => `"${stored.name}", id ${stored.strategyId}`,
+      stale: staleStrategyVersion,
+      full: strategyLibraryFull,
+    });
+  }
 
   /**
    * Les index avant la première requête : l'unicité de l'`id` n'est tenue que
@@ -60,13 +77,8 @@ export class StrategiesService implements OnModuleInit {
   }
 
   /** Tous les documents du compte, traces comprises, dans l'ordre où le compte les a reçus. */
-  async list(ownerId: string): Promise<StrategyLibraryRecord[]> {
-    const stored = await this.strategyModel
-      .find({ ownerId: this.requireOwner(ownerId) })
-      .sort({ _id: 1 })
-      .lean<Strategy[]>()
-      .exec();
-    return stored.map(toStrategyRecord);
+  list(ownerId: string): Promise<StrategyLibraryRecord[]> {
+    return this.store.list(this.store.requireOwner(ownerId));
   }
 
   /**
@@ -79,13 +91,13 @@ export class StrategiesService implements OnModuleInit {
     strategyId: string,
     body: unknown,
   ): Promise<StrategyLibraryRecord> {
-    const owner = this.requireOwner(ownerId);
+    const owner = this.store.requireOwner(ownerId);
     const issues = checkStrategyLibraryWrite(body, strategyId);
     if (issues.length > 0) throw invalidStrategyDocument(issues);
     const { document, expectedVersion } = body as StrategyLibraryWrite;
 
     return expectedVersion === 0
-      ? this.create(owner, strategyId, document)
+      ? this.store.create(owner, strategyId, storedFieldsOf(document))
       : this.replace(owner, strategyId, document, expectedVersion);
   }
 
@@ -101,43 +113,12 @@ export class StrategiesService implements OnModuleInit {
     strategyId: string,
     expectedVersionParam: unknown,
   ): Promise<StrategyLibraryRecord> {
-    const owner = this.requireOwner(ownerId);
+    const owner = this.store.requireOwner(ownerId);
     const expectedVersion = versionParamOf(expectedVersionParam);
     const issues = checkStrategyLibraryExpectedVersion(expectedVersion, 1);
     if (issues.length > 0) throw invalidStrategyDocument(issues);
 
-    const now = new Date();
-    const trace = await this.strategyModel
-      .findOneAndUpdate(
-        {
-          ownerId: owner,
-          strategyId,
-          version: expectedVersion as number,
-          deletedAt: null,
-        },
-        { $set: { deletedAt: now, storedAt: now }, $inc: { version: 1 } },
-        { returnDocument: 'after' },
-      )
-      .lean<Strategy>()
-      .exec();
-
-    if (trace !== null) {
-      this.logger.log(
-        `Strategy deleted: account ${owner}, "${trace.name}", id ${trace.strategyId}, ` +
-          `trace version ${trace.version}, purged after ${now.toISOString()} + retention.`,
-      );
-      return toStrategyRecord(trace);
-    }
-
-    const current = await this.findRecord(owner, strategyId);
-    if (
-      current !== null &&
-      current.deletedAt !== null &&
-      current.version === expectedVersion
-    ) {
-      return current;
-    }
-    throw staleStrategyVersion(current);
+    return this.store.remove(owner, strategyId, expectedVersion as number);
   }
 
   /**
@@ -148,81 +129,34 @@ export class StrategiesService implements OnModuleInit {
     ownerId: string,
     strategyId: string,
   ): Promise<StrategyLibraryRecord | null> {
-    return this.findRecord(this.requireOwner(ownerId), strategyId);
+    return this.store.find(this.store.requireOwner(ownerId), strategyId);
   }
 
   /**
-   * Range la copie que la marketplace a faite (`POST /marketplace/:publishedId/import`), version
-   * 1 : le **seul** chemin qui écrit `forkedFrom` (contrat 0.47.0). Le document est construit et
-   * contrôlé par `MarketplaceService`, jamais reçu d'un client.
+   * Range la copie que la marketplace a faite (`POST
+   * /marketplace/:publishedId/import`), version 1 : le **seul** chemin qui
+   * écrit `forkedFrom` (contrat 0.47.0). Le document est construit et contrôlé
+   * par `MarketplaceService`, jamais reçu d'un client.
    *
-   * Rend `null` si l'`id` est déjà pris — une autre requête passée entre la lecture de l'appelant
-   * et cette insertion : à lui de relire et de juger, rejeu ou conflit.
+   * Rend `null` si l'`id` est déjà pris — une autre requête passée entre la
+   * lecture de l'appelant et cette insertion : à lui de relire et de juger,
+   * rejeu ou conflit.
    */
   async insertImported(
     ownerId: string,
     document: StrategyLibraryDocument & { forkedFrom: StrategyForkOrigin },
   ): Promise<StrategyLibraryRecord | null> {
-    const owner = this.requireOwner(ownerId);
     // La même borne que `create`, traces comprises.
-    const count = await this.strategyModel.countDocuments({ ownerId: owner });
-    if (count >= MAX_STRATEGY_LIBRARY_DOCUMENTS) throw strategyLibraryFull();
-
-    try {
-      const created = await this.strategyModel.create({
-        ...storedFieldsOf(document),
-        strategyId: document.id,
-        ownerId: owner,
-        version: 1,
-        storedAt: new Date(),
-        deletedAt: null,
-      });
-      return toStrategyRecord(created.toObject<Strategy>());
-    } catch (error) {
-      if (!isDuplicateKey(error)) throw error;
-      return null;
-    }
+    return this.store.insertIfAbsent(
+      this.store.requireOwner(ownerId),
+      document.id,
+      storedFieldsOf(document),
+    );
   }
 
   /** Retire toute la bibliothèque d'un compte, traces comprises : la suppression d'un utilisateur. */
-  async removeAllOf(ownerId: string): Promise<number> {
-    const result = await this.strategyModel.deleteMany({ ownerId }).exec();
-    return result.deletedCount;
-  }
-
-  private async create(
-    owner: string,
-    strategyId: string,
-    document: StrategyLibraryWrite['document'],
-  ): Promise<StrategyLibraryRecord> {
-    // Une borne contre l'emballement, pas une garantie : deux créations
-    // simultanées à 499 documents en font 501. Les traces comptent, et la
-    // purge les retire au bout de leur délai.
-    const count = await this.strategyModel.countDocuments({ ownerId: owner });
-    if (count >= MAX_STRATEGY_LIBRARY_DOCUMENTS) {
-      // Un `id` déjà rangé n'est pas une création : son conflit passe avant
-      // la limite, qui ne le concerne pas.
-      const current = await this.findRecord(owner, strategyId);
-      if (current !== null) throw staleStrategyVersion(current);
-      throw strategyLibraryFull();
-    }
-
-    try {
-      const created = await this.strategyModel.create({
-        ...storedFieldsOf(document),
-        strategyId,
-        ownerId: owner,
-        version: 1,
-        storedAt: new Date(),
-        deletedAt: null,
-      });
-      return toStrategyRecord(created.toObject<Strategy>());
-    } catch (error) {
-      if (!isDuplicateKey(error)) throw error;
-      // Deux appareils qui créent le même `id` : le second apprend ce que
-      // le premier a rangé, au lieu de l'écraser.
-      throw staleStrategyVersion(await this.findRecord(owner, strategyId));
-    }
+  removeAllOf(ownerId: string): Promise<number> {
+    return this.store.removeAllOf(ownerId);
   }
 
   private async replace(
@@ -241,28 +175,15 @@ export class StrategiesService implements OnModuleInit {
     const fields: Partial<ReturnType<typeof storedFieldsOf>> =
       storedFieldsOf(document);
     delete fields.forkedFrom;
-    const update: UpdateQuery<Strategy> = {
-      $set: { ...fields, storedAt: new Date(), deletedAt: null },
-      $inc: { version: 1 },
-    };
-    // Le reste du document remplace le précédent : une description retirée
-    // dans l'app est retirée ici, pas conservée de la version d'avant.
-    if (document.description === undefined) {
-      update.$unset = { description: '' };
-    }
 
     // Une origine envoyée doit être celle que le compte range : la condition
     // fait partie de l'écriture, pour qu'aucune autre ne passe entre une
     // lecture et elle. Champ par champ, l'ordre des clés d'un sous-document
     // comptant pour une égalité d'objet.
-    const filter: QueryFilter<Strategy> = {
-      ownerId: owner,
-      strategyId,
-      version: expectedVersion,
-    };
+    const conditions: Record<string, unknown> = {};
     if (document.forkedFrom !== undefined) {
       const { publishedId, version, name, author } = document.forkedFrom;
-      Object.assign(filter, {
+      Object.assign(conditions, {
         'forkedFrom.publishedId': publishedId,
         'forkedFrom.version': version,
         'forkedFrom.name': name,
@@ -270,51 +191,22 @@ export class StrategiesService implements OnModuleInit {
       });
     }
 
-    const updated = await this.strategyModel
-      .findOneAndUpdate(filter, update, { returnDocument: 'after' })
-      .lean<Strategy>()
-      .exec();
-
-    if (updated === null) {
-      const current = await this.findRecord(owner, strategyId);
+    return this.store.replace(owner, strategyId, expectedVersion, {
+      set: fields,
+      // Le reste du document remplace le précédent : une description retirée
+      // dans l'app est retirée ici, pas conservée de la version d'avant.
+      unset: document.description === undefined ? ['description'] : [],
+      conditions,
       // À la bonne version, seule l'origine a pu faire échouer la condition :
-      // `400` qui la nomme, et non un conflit qu'aucune relecture ne résoudrait.
-      if (current !== null && current.version === expectedVersion) {
+      // `400` qui la nomme, et non un conflit qu'aucune relecture ne
+      // résoudrait.
+      explainAtVersion: (current) => {
         const issues = checkForkedFromChange(
           current.forkedFrom,
           document.forkedFrom,
         );
-        if (issues.length > 0) throw invalidStrategyDocument(issues);
-      }
-      throw staleStrategyVersion(current);
-    }
-    return toStrategyRecord(updated);
+        return issues.length > 0 ? invalidStrategyDocument(issues) : null;
+      },
+    });
   }
-
-  private async findRecord(
-    owner: string,
-    strategyId: string,
-  ): Promise<StrategyLibraryRecord | null> {
-    const stored = await this.strategyModel
-      .findOne({ ownerId: owner, strategyId })
-      .lean<Strategy>()
-      .exec();
-    return stored === null ? null : toStrategyRecord(stored);
-  }
-
-  /** Un jeton sans `sub` ne désigne aucun propriétaire : refusé avant toute requête. */
-  private requireOwner(ownerId: string | undefined): string {
-    if (typeof ownerId !== 'string' || ownerId.trim() === '') {
-      throw new UnauthorizedException('Invalid token');
-    }
-    return ownerId;
-  }
-}
-
-function isDuplicateKey(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { code?: unknown }).code === 11000
-  );
 }
