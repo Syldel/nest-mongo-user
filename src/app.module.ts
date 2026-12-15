@@ -13,6 +13,7 @@ import { ServiceAuthModule } from './auth/service-auth.module';
 import { User, UserSchema } from './users/user.schema';
 import { Pair, PairSchema } from './pairs/pair.schema';
 import { StrategiesModule } from './strategies/strategies.module';
+import { ChartsModule } from './charts/charts.module';
 import { HttpClientService } from './utils/http-client.service';
 import { WebhookService } from './webhook/webhook.service';
 import { MongoWatcherService } from './watcher/mongo-watcher.service';
@@ -60,7 +61,7 @@ import { MongoWatcherService } from './watcher/mongo-watcher.service';
         );
         if (retired !== null) logger.warn(retired);
         logger.warn(
-          `Using MongoDB database "${dbName}" for the workspace (strategy library, marketplace)`,
+          `Using MongoDB database "${dbName}" for the workspace (strategy library, marketplace, chart layouts)`,
         );
         return { uri, dbName };
       },
@@ -75,6 +76,7 @@ import { MongoWatcherService } from './watcher/mongo-watcher.service';
     AuthModule,
     ServiceAuthModule,
     StrategiesModule,
+    ChartsModule,
   ],
   providers: [HttpClientService, WebhookService, MongoWatcherService],
 })

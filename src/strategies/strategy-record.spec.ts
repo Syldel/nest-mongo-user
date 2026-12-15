@@ -1,10 +1,6 @@
 import type { StrategyLibraryDocument } from '@syldel/trading-shared-types';
 import type { Strategy } from './strategy.schema';
-import {
-  storedFieldsOf,
-  toStrategyRecord,
-  versionParamOf,
-} from './strategy-record';
+import { storedFieldsOf, toStrategyRecord } from './strategy-record';
 
 /**
  * Le passage entre le document rangé et le contrat : l'app doit relire ce
@@ -123,18 +119,4 @@ describe('the origin of a copy imported from the marketplace', () => {
 
     expect(toStrategyRecord(stored).forkedFrom).toEqual(FORKED_FROM);
   });
-});
-
-describe('versionParamOf', () => {
-  it('reads a query parameter made of digits only', () => {
-    expect(versionParamOf('12')).toBe(12);
-  });
-
-  // Lus, ces textes deviendraient une version : rendus tels quels, le contrat les refuse.
-  it.each(['3abc', '3.0', '-1', ' 3', ''])(
-    'leaves %j for the contract to refuse',
-    (raw) => {
-      expect(versionParamOf(raw)).toBe(raw);
-    },
-  );
 });

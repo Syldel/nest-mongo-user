@@ -73,6 +73,20 @@ const ALLOWED_VALUE_IMPORTS: readonly string[] = [
   // 0.54.0 : la forme et la taille d'un envoi, et la concordance de la cause
   // avec sa trace. Le contenu d'une trace n'est pas jugé : il vient du bot.
   'checkBotDecisionBatch',
+  // Les charts de la watchlist (`chart-layout.ts`), étape 4b, contrat 0.56.0 :
+  // la forme de l'enveloppe, la paire de l'adresse, la version de `DELETE`, la
+  // borne du nombre de charts et le délai de purge des traces. La
+  // configuration du chart n'est jamais lue.
+  'checkChartLayoutWrite',
+  'checkChartLayoutCoin',
+  'checkChartLayoutExpectedVersion',
+  'MAX_CHART_LAYOUTS',
+  'CHART_LAYOUT_TRACE_RETENTION_DAYS',
+  // L'adresse que l'app appelle : les tests e2e construisent leurs adresses
+  // depuis elle, pour qu'un contrôleur monté ailleurs les fasse tomber. Le
+  // contrôleur garde son chemin écrit en clair, sans quoi ces tests ne
+  // vérifieraient plus rien.
+  'CHART_LAYOUTS_ROUTE',
 ];
 
 const IMPORT_RE =

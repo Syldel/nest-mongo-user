@@ -65,12 +65,3 @@ type StoredFields = Pick<
   'name' | 'block' | 'createdAt' | 'updatedAt' | 'schemaVersion'
 > &
   Partial<Pick<Strategy, 'description' | 'forkedFrom'>>;
-
-/**
- * Le paramètre `expectedVersion` d'une suppression, arrivé en chaîne :
- * converti s'il n'est fait que de chiffres, rendu tel quel sinon, pour que
- * `3abc` ou `3.0` soient refusés par le contrôle du contrat et non lus.
- */
-export function versionParamOf(raw: unknown): unknown {
-  return typeof raw === 'string' && /^[0-9]+$/.test(raw) ? Number(raw) : raw;
-}

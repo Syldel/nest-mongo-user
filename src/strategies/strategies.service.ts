@@ -18,11 +18,8 @@ import {
   staleStrategyVersion,
   strategyLibraryFull,
 } from './strategy-errors';
-import {
-  storedFieldsOf,
-  toStrategyRecord,
-  versionParamOf,
-} from './strategy-record';
+import { storedFieldsOf, toStrategyRecord } from './strategy-record';
+import { versionParamOf } from '../versioned-documents/version-param';
 import { VersionedDocumentStore } from '../versioned-documents/versioned-document-store';
 
 /**

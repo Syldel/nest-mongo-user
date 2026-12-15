@@ -47,8 +47,8 @@ JWT_EXPIRES_IN=1h
 | local development (`.env`)        | `nest-mongo-user-dev`  | `mongo-user-dev`, `readWrite` on that database only |
 | e2e tests (`npm run test:e2e`)    | `nest-mongo-user-test`, in memory | —                                      |
 
-What the user writes and the bot never reads — the strategy library, the marketplace, and the watchlist
-charts to come — lives in a database of its own, the **workspace**, opened with the same `MONGO_URI` under
+What the user writes and the bot never reads — the strategy library, the marketplace and the watchlist
+charts — lives in a database of its own, the **workspace**, opened with the same `MONGO_URI` under
 the name `WORKSPACE_DATABASE`: `workspace-dev` in development, `workspace` in production, `workspace-test`
 in the e2e tests. The service refuses to start without it, on the accounts' database, or outside the same
 `-dev`/`-test` rule. The Atlas user needs `readWrite` on it too (`mongo-user-dev` on `workspace-dev`). What
@@ -284,7 +284,7 @@ imports nothing from the accounts but the auth guard, so that it can become a se
   library, traces included.
 - **The mechanism is shared since 2026-12-15** (`src/versioned-documents/versioned-document-store.ts`): the
   single conditional write, the creation as an insert, the traces, the limit and the owner check, so that the
-  watchlist charts to come do not copy them (step 2 of `hyperliquid-mobile/docs/watchlist/account-sync.md`).
+  watchlist charts do not copy them (step 2 of `hyperliquid-mobile/docs/watchlist/account-sync.md`).
   `StrategiesService` keeps what is the library's own: its contract checks, the words of its refusals, and
   `forkedFrom`. `test/versioned-document-store.e2e-spec.ts` proves the mechanism on a collection that is not
   the library.
@@ -292,7 +292,7 @@ imports nothing from the accounts but the auth guard, so that it can become a se
 ### Marketplace (since 2026-12-02)
 
 Step 5e of `hyperliquid-mobile/docs/strategies/strategy-model.md`. Published strategies live in their own collection,
-`published_strategies`, in the `strategies` database: one frozen document per published version. The contract is
+`published_strategies`, in the workspace database: one frozen document per published version. The contract is
 `strategy-marketplace.ts` in `@syldel/trading-shared-types` (since 0.45.0).
 
 | Route                              | Permission           | Body → answer                                                |
@@ -322,6 +322,32 @@ Step 5e of `hyperliquid-mobile/docs/strategies/strategy-model.md`. Published str
   idempotency key: the same import sent again answers `200` with the copy, edited since or not, even if the listing
   moved on; an id holding anything else answers `409 STALE_VERSION`.
 - No anonymous route: the service that keeps the agent keys opens nothing public.
+
+### Watchlist charts (since 2026-12-15)
+
+Each chart of the watchlist, synchronised between devices (step 4b of
+`hyperliquid-mobile/docs/watchlist/account-sync.md`): collection `chart_layouts` in the workspace database, built on
+the same mechanism as the library. The contract is `chart-layout.ts` in `@syldel/trading-shared-types` (since
+0.56.0); the module imports nothing from the accounts but the auth guard.
+
+| Route                                           | Body → answer                                          |
+| ----------------------------------------------- | ------------------------------------------------------ |
+| `GET /charts`                                   | → every chart of the account, removal traces included |
+| `PUT /charts?coin=<pair>`                       | `{ document, expectedVersion }` → the stored chart    |
+| `DELETE /charts?coin=<pair>&expectedVersion=n`  | → the removal trace                                    |
+
+- **The pair is the identity, and travels in the query, never the path**: every spot pair has a `/` (`HYPE/USDC`,
+  361 of 361 measured on 2026-12-15) and a HIP-3 pair a `:` (`xyz:BRENTOIL`). Escaped or not, the account reads the
+  same pair; it is compared with its case (`kPEPE` is a Hyperliquid name). A query without a pair, with two, or with
+  one that does not match the document answers `400 INVALID_CHART_LAYOUT`.
+- **One chart per pair and per account**, held by a unique index: two devices that add BTC write the same document,
+  and the second answers `409 STALE_VERSION` with what the first stored.
+- Versions, traces, revival and purge (90 days, `CHART_LAYOUT_TRACE_RETENTION_DAYS`) are the library's. At most
+  `MAX_CHART_LAYOUTS` (200) charts per account, traces included: `409 CHART_LAYOUTS_FULL`.
+- **The account checks the envelope only** (pair, interval, dates, schema version, size): the chart's configuration,
+  `layout`, is stored as written and never read. It belongs to the app.
+- Deleting an account (`DELETE /internal/users/by-wallet/:wallet`, outside production) removes all its charts,
+  traces included.
 
 ### Roles and permissions (since 2026-12-01)
 

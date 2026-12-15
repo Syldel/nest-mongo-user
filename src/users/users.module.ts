@@ -6,6 +6,7 @@ import { ServiceAuthModule } from '../auth/service-auth.module';
 import { InternalUsersController } from './internal-users.controller';
 import { PairsModule } from '../pairs/pairs.module';
 import { StrategiesModule } from '../strategies/strategies.module';
+import { ChartsModule } from '../charts/charts.module';
 
 @Module({
   imports: [
@@ -13,6 +14,7 @@ import { StrategiesModule } from '../strategies/strategies.module';
     ServiceAuthModule,
     PairsModule,
     StrategiesModule,
+    ChartsModule,
   ],
   controllers: [InternalUsersController],
   providers: [UsersService],

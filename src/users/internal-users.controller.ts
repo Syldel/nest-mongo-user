@@ -10,6 +10,7 @@ import { UsersService } from './users.service';
 import { PairsService } from '../pairs/pairs.service';
 import { StrategiesService } from '../strategies/strategies.service';
 import { MarketplaceService } from '../strategies/marketplace.service';
+import { ChartsService } from '../charts/charts.service';
 import { ServiceAccess } from '../auth/service-access.decorator';
 
 @Controller('internal/users')
@@ -19,6 +20,7 @@ export class InternalUsersController {
     private pairsService: PairsService,
     private strategiesService: StrategiesService,
     private marketplaceService: MarketplaceService,
+    private chartsService: ChartsService,
   ) {}
 
   /**
@@ -42,16 +44,18 @@ export class InternalUsersController {
         'Deletion by wallet is disabled in production',
       );
     }
-    // Les paires, la bibliothèque et les publications d'abord : un compte
-    // supprimé n'en laisse pas d'orphelines, que plus aucun jeton n'atteindrait
-    // mais que les collections garderaient. La bibliothèque part entière,
-    // traces comprises : plus aucun appareil n'a à apprendre une suppression.
+    // Les paires, la bibliothèque, les publications et les charts d'abord : un
+    // compte supprimé n'en laisse pas d'orphelins, que plus aucun jeton
+    // n'atteindrait mais que les collections garderaient. Bibliothèque et
+    // charts partent entiers, traces comprises : plus aucun appareil n'a à
+    // apprendre une suppression.
     // Les copies que d'autres ont importées restent les leurs.
     const user = await this.usersService.findOneByWallet(wallet);
     if (user !== null) {
       await this.pairsService.removeAllOf(String(user._id));
       await this.strategiesService.removeAllOf(String(user._id));
       await this.marketplaceService.removeAllOf(String(user._id));
+      await this.chartsService.removeAllOf(String(user._id));
     }
     return this.usersService.deleteByWallet(wallet);
   }
