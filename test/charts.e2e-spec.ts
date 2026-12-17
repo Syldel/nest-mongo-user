@@ -15,6 +15,7 @@ import { AppModule } from './../src/app.module';
 import { User } from '../src/users/user.schema';
 import { ChartLayout } from '../src/charts/chart-layout.schema';
 import { WORKSPACE_CONNECTION } from '../src/database/workspace-connection';
+import { corsOptionsFor } from '../src/cors-options';
 import { generateServiceToken, generateUserToken } from './helpers/jwt.helper';
 
 /**
@@ -29,6 +30,9 @@ import { generateServiceToken, generateUserToken } from './helpers/jwt.helper';
  * propres comptes (`charts-e2e-…`) et à leurs charts.
  */
 describe('Chart layouts (e2e)', () => {
+  /** Une origine de l'app, permise comme `CORS_ORIGINS` le fait en production. */
+  const APP_ORIGIN = 'http://localhost:4200';
+
   let app: INestApplication<App>;
   let userModel: Model<User>;
   let chartModel: Model<ChartLayout>;
@@ -131,6 +135,9 @@ describe('Chart layouts (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    // Le CORS de `main.ts`, que `createNestApplication` ne pose pas : la lecture conditionnelle en
+    // dépend, d'une autre origine.
+    app.enableCors(corsOptionsFor([APP_ORIGIN]));
     app.useGlobalPipes(
       new ValidationPipe({
         whitelist: true,
@@ -154,6 +161,107 @@ describe('Chart layouts (e2e)', () => {
     });
     await userModel.deleteMany({ username: /^charts-e2e-/ });
     await app.close();
+  });
+
+  /**
+   * La lecture conditionnelle de l'app (étape 5c de `docs/watchlist/account-sync.md`) repose sur
+   * ce qu'Express fait de lui-même — un ETag faible calculé sur le corps, un `304` sans corps — et
+   * sur le CORS qui laisse l'app lire cet ETag. Mesuré le 2026-12-15 ; figé ici, pour qu'une mise à
+   * jour d'Express ou un réglage `etag` ne le retire pas en silence.
+   */
+  describe('reading under condition', () => {
+    const read = (token: string, etag?: string) => {
+      const call = server()
+        .get(CHART_LAYOUTS_ROUTE)
+        .set('Authorization', `Bearer ${token}`)
+        .set('Origin', APP_ORIGIN);
+      return etag === undefined ? call : call.set('If-None-Match', etag);
+    };
+
+    it('gives the list a weak ETag', async () => {
+      const { token } = await account();
+      await store(token, documentOf('BTC'));
+
+      const res = await read(token).expect(200);
+
+      expect(res.headers['etag']).toMatch(/^W\/"[^"]+"$/);
+    });
+
+    it('answers 304 without a body when the list did not change', async () => {
+      const { token } = await account();
+      await store(token, documentOf('BTC'));
+      const etag = (await read(token).expect(200)).headers['etag'];
+
+      const res = await read(token, etag).expect(304);
+
+      expect(res.text ?? '').toBe('');
+    });
+
+    it('gives the whole list and another ETag once a chart was written', async () => {
+      const { token } = await account();
+      const btc = await store(token, documentOf('BTC'));
+      const etag = (await read(token).expect(200)).headers['etag'];
+      await put(token, address('BTC'), {
+        document: documentOf('BTC', { interval: '1d' }),
+        expectedVersion: btc.version,
+      }).expect(200);
+
+      const res = await read(token, etag).expect(200);
+
+      expect(res.headers['etag']).not.toBe(etag);
+      expect((res.body as ChartLayoutRecord[])[0].interval).toBe('1d');
+    });
+
+    // Un ETag se calcule sur le corps : celui d'un autre compte ne vaut rien ici.
+    it('does not answer 304 to the ETag of another account’s list', async () => {
+      const mine = await account();
+      const theirs = await account();
+      await store(mine.token, documentOf('BTC'));
+      await store(theirs.token, documentOf('ETH'));
+      const etag = (await read(theirs.token).expect(200)).headers['etag'];
+
+      await read(mine.token, etag).expect(200);
+    });
+
+    // Sans cette exposition, l'app ne lirait jamais l'ETag d'une autre origine.
+    it('lets the app read the ETag from its origin, on the list and on a 304', async () => {
+      const { token } = await account();
+      const list = await read(token).expect(200);
+      const notModified = await read(token, list.headers['etag']).expect(304);
+
+      for (const res of [list, notModified]) {
+        expect(res.headers['access-control-allow-origin']).toBe(APP_ORIGIN);
+        expect(res.headers['access-control-expose-headers']).toMatch(
+          /(^|,\s*)ETag(\s*,|$)/i,
+        );
+      }
+    });
+
+    it('lets the app send If-None-Match from its origin', async () => {
+      const res = await server()
+        .options(CHART_LAYOUTS_ROUTE)
+        .set('Origin', APP_ORIGIN)
+        .set('Access-Control-Request-Method', 'GET')
+        .set('Access-Control-Request-Headers', 'authorization,if-none-match')
+        .expect(204);
+
+      expect(res.headers['access-control-allow-origin']).toBe(APP_ORIGIN);
+      expect(res.headers['access-control-allow-headers']).toMatch(
+        /if-none-match/i,
+      );
+    });
+
+    it('lets no other origin read the list', async () => {
+      const { token } = await account();
+
+      const res = await server()
+        .get(CHART_LAYOUTS_ROUTE)
+        .set('Authorization', `Bearer ${token}`)
+        .set('Origin', 'https://elsewhere.example')
+        .expect(200);
+
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    });
   });
 
   describe('its database', () => {

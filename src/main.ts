@@ -1,10 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { LOG_LEVELS, Logger, LogLevel, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface';
 import { NestExpressApplication } from '@nestjs/platform-express';
 
 import { AppModule } from './app.module';
+import { corsOptionsFor } from './cors-options';
 
 async function bootstrap() {
   const isProduction = process.env.NODE_ENV === 'production';
@@ -40,23 +40,7 @@ async function bootstrap() {
     ?.split(',')
     .map((origin) => origin.trim());
 
-  const corsOptions: CorsOptions = {
-    origin: (
-      origin: string | undefined,
-      callback: (err: Error | null, allow?: boolean) => void,
-    ) => {
-      if (!origin) return callback(null, true);
-
-      if (origins?.includes(origin)) {
-        return callback(null, true);
-      }
-
-      return callback(null, false);
-    },
-    credentials: true,
-  };
-
-  app.enableCors(corsOptions);
+  app.enableCors(corsOptionsFor(origins));
 
   /* ********************************************** */
 
