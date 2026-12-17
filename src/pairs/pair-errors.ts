@@ -4,8 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  MAX_PAIR_HISTORY_DECISIONS,
   MAX_PAIRS_PER_ACCOUNT,
   type PairConflict,
+  type PairHistoryIssue,
+  type PairHistoryRejection,
   type PairIssue,
   type PairNameTaken,
   type PairRecord,
@@ -49,6 +52,37 @@ export function pairNameTaken(current: PairRecord): ConflictException {
     current,
   };
   return new ConflictException(body);
+}
+
+export function invalidPairHistoryQuery(
+  issues: PairHistoryIssue[],
+): BadRequestException {
+  const body: PairHistoryRejection = {
+    code: 'INVALID_PAIR_HISTORY_QUERY',
+    message: issues.map((issue) => issue.message).join(' '),
+    issues,
+  };
+  return new BadRequestException(body);
+}
+
+/** Refusée plutôt que tronquée : une réponse coupée se lirait « le bot n'a rien fait ensuite ». */
+export function tooManyDecisions(): BadRequestException {
+  const body: PairHistoryRejection = {
+    code: 'TOO_MANY_DECISIONS',
+    message:
+      `The window holds more than ${MAX_PAIR_HISTORY_DECISIONS} decisions: ` +
+      'read a shorter one.',
+  };
+  return new BadRequestException(body);
+}
+
+/** Ni courante ni archivée : jamais trois listes vides, qui se liraient « le bot n'a rien fait ». */
+export function pairNotFound(pairId: string): NotFoundException {
+  const body: PairHistoryRejection = {
+    code: 'PAIR_NOT_FOUND',
+    message: `The account has no pair ${pairId}, current or archived.`,
+  };
+  return new NotFoundException(body);
 }
 
 export function unknownExchange(exchange: string): NotFoundException {

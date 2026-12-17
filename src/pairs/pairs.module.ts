@@ -14,6 +14,8 @@ import {
   BotDecisionEntry,
   BotDecisionEntrySchema,
 } from './bot-decision.schema';
+import { PairHistoryController } from './pair-history.controller';
+import { PairHistoryService } from './pair-history.service';
 import { BotDecisionsController } from './bot-decisions.controller';
 import { BotDecisionsService } from './bot-decisions.service';
 import { PairsMigrationService } from './pairs-migration.service';
@@ -27,6 +29,8 @@ import { PairsService } from './pairs.service';
  *
  * Les décisions réelles du bot (étape 4a, `BotDecisionEntry`) y sont rangées
  * avec l'historique des paires, dont elles nomment la version.
+ * L'historique d'une paire (étape 5a, `PairHistoryService`) relit les trois
+ * ensemble — versions, interrupteur, décisions — pour la revue du bot.
  *
  * Le modèle `User` est enregistré ici aussi, plutôt qu'importé d'`UsersModule` :
  * `UsersModule` importe ce module pour assembler `/internal/users`, et
@@ -44,8 +48,18 @@ import { PairsService } from './pairs.service';
     UserAuthModule,
     ServiceAuthModule,
   ],
-  controllers: [PairsController, ExchangesController, BotDecisionsController],
-  providers: [PairsService, PairsMigrationService, BotDecisionsService],
+  controllers: [
+    PairsController,
+    ExchangesController,
+    BotDecisionsController,
+    PairHistoryController,
+  ],
+  providers: [
+    PairsService,
+    PairsMigrationService,
+    BotDecisionsService,
+    PairHistoryService,
+  ],
   exports: [PairsService, PairsMigrationService, MongooseModule],
 })
 export class PairsModule {}

@@ -87,6 +87,18 @@ const ALLOWED_VALUE_IMPORTS: readonly string[] = [
   // contrôleur garde son chemin écrit en clair, sans quoi ces tests ne
   // vérifieraient plus rien.
   'CHART_LAYOUTS_ROUTE',
+  // L'historique d'une paire (`pair-history.ts`), étape 5a de l'historique des
+  // trades, contrat 0.57.0 : la lecture de la requête et ses deux bornes, la
+  // fenêtre et le nombre de décisions. Rien du sens d'une stratégie ni d'une
+  // décision : le service relit ce qu'il a rangé.
+  'readPairHistoryQuery',
+  'MAX_PAIR_HISTORY_WINDOW_MS',
+  'MAX_PAIR_HISTORY_DECISIONS',
+  // L'adresse et le scope que le bot emploiera : les tests e2e les construisent
+  // depuis eux, comme pour `CHART_LAYOUTS_ROUTE`. Le contrôleur garde les siens
+  // écrits en clair.
+  'PAIR_HISTORY_ROUTE',
+  'PAIR_HISTORY_SCOPE',
 ];
 
 const IMPORT_RE =

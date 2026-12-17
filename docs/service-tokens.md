@@ -10,10 +10,15 @@
 Deux familles de jetons HS256, chacune signée par **un seul secret partagé** entre les trois
 services (relevé dans le code le 2026-11-03) :
 
-| Secret               | Détenu par                    | Qui signe                                                                                                                          | Qui vérifie                                                                             |
-| -------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `JWT_USER_SECRET`    | nest-mongo-user, gateway, bot | nest-mongo-user (`/auth/login`) ; **le bot** aussi, pour appeler le gateway au nom d'un utilisateur (`hyperliquid-api.service.ts`) | nest-mongo-user (`AuthGuard`), gateway (`UserAuthGuard`)                                |
-| `JWT_SERVICE_SECRET` | nest-mongo-user, gateway, bot | gateway (`users:read`, `users:agentKey`), bot (`users:read`), nest-mongo-user (webhook, sans scope)                                | nest-mongo-user (`ServiceAuthGuard` puis `ServiceScopeGuard`), gateway et bot (synchro) |
+| Secret               | Détenu par                    | Qui signe                                                                                                                              | Qui vérifie                                                                             |
+| -------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `JWT_USER_SECRET`    | nest-mongo-user, gateway, bot | nest-mongo-user (`/auth/login`) ; **le bot** aussi, pour appeler le gateway au nom d'un utilisateur (`hyperliquid-api.service.ts`)     | nest-mongo-user (`AuthGuard`), gateway (`UserAuthGuard`)                                |
+| `JWT_SERVICE_SECRET` | nest-mongo-user, gateway, bot | gateway (`users:read`, `users:agentKey`), bot (`users:read`, `decisions:write`, `history:read`), nest-mongo-user (webhook, sans scope) | nest-mongo-user (`ServiceAuthGuard` puis `ServiceScopeGuard`), gateway et bot (synchro) |
+
+Le bot signe un scope par usage : `users:read` pour les comptes et leurs paires, lus avant chaque
+passage ; `decisions:write` pour ranger ses décisions (étape 4a de l'historique des trades,
+2026-12-11) ; `history:read` pour relire l'historique d'une paire (étape 5a, 2026-12-17). Ils
+disent une intention et limitent une erreur, pas une attaque, pour la raison qui suit.
 
 Le scope est **déclaré par l'émetteur** dans le jeton, et `ServiceScopeGuard` ne fait que le
 lire. Les routes de synchro du gateway et du bot n'acceptent, depuis le 2026-11-03, que le
@@ -40,8 +45,9 @@ pas** tant que le secret est partagé : le bot signerait simplement `sub:
 
 ## Pourquoi le gain est faible aujourd'hui
 
-Le scénario que la règle empêche : le bot, qui n'a besoin que de `users:read`, est compromis
-et fabrique un jeton `users:agentKey` pour lire les clés d'agent. Dans cette architecture :
+Le scénario que la règle empêche : le bot, qui n'a pas besoin de `users:agentKey`, est
+compromis et fabrique un jeton `users:agentKey` pour lire les clés d'agent. Dans cette
+architecture :
 
 - **ce qu'il lirait est inutilisable** : la clé d'agent est un JWE (crypto-utils ≥ 2.0.0), et
   la clé maîtresse `AGENT_ENCRYPTION_KEYS` n'existe **que dans le gateway** (vérifié par
