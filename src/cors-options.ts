@@ -1,17 +1,25 @@
 import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface';
 
 /**
- * Le CORS du service : les origines de l'app permises (`CORS_ORIGINS`), et ce qu'elles peuvent lire.
+ * Combien de temps le navigateur retient la réponse d'une requête préliminaire, en secondes : deux
+ * heures, le plafond de Chromium, donc de la WebView du téléphone (page « Access-Control-Max-Age »
+ * de MDN, lue le 2026-12-21).
+ */
+export const PREFLIGHT_MAX_AGE_SECONDS = 7200;
+
+/**
+ * Le CORS du service : les origines de l'app permises (`CORS_ORIGINS`).
  *
- * **L'ETag est exposé** (`Access-Control-Expose-Headers`) depuis le 2026-12-17 : l'app relit
- * `GET /charts` sous condition (`If-None-Match`), et la page vient d'une autre origine — le serveur
- * de développement, la WebView du téléphone. Or un en-tête de réponse que CORS ne laisse pas lire
- * d'office n'arrive pas au code de la page : la spécification Fetch n'y met que `Cache-Control`,
- * `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified` et `Pragma`.
- * Sans cette ligne, l'app ne verrait jamais d'ETag, et relirait toute la liste à chaque fois.
+ * **La requête préliminaire est retenue deux heures** (`Access-Control-Max-Age`) depuis le
+ * 2026-12-21. L'app vient d'une autre origine et porte un jeton : le navigateur demande donc la
+ * permission (`OPTIONS`) avant chaque requête, et ne la retient que cinq secondes par défaut. Mesuré
+ * le même jour, trois lectures espacées de sept secondes : six requêtes sans, quatre avec. Elle est
+ * retenue par adresse. Le revers : une origine retirée de `CORS_ORIGINS` peut encore faire partir une
+ * écriture pendant ces deux heures, avec un jeton valide. Ses lectures, elles, sont refusées
+ * aussitôt : c'est la réponse que le navigateur contrôle.
  *
- * `If-None-Match`, lui, passe sans réglage : sans `allowedHeaders`, le paquet `cors` permet les
- * en-têtes que la requête préliminaire demande. Les deux sont figés par `test/charts.e2e-spec.ts`.
+ * **L'ETag n'est pas exposé** : il l'a été du 2026-12-17 au 2026-12-21, pour une app qui le renvoyait
+ * elle-même. Le cache du navigateur le fait seul, sans en avoir besoin (voir `ChartsController`).
  *
  * Une requête sans origine — un service, `curl` — n'est pas une page : elle passe.
  */
@@ -27,6 +35,6 @@ export function corsOptionsFor(
       return callback(null, origins?.includes(origin) ?? false);
     },
     credentials: true,
-    exposedHeaders: ['ETag'],
+    maxAge: PREFLIGHT_MAX_AGE_SECONDS,
   };
 }

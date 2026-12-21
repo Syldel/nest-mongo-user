@@ -1,4 +1,4 @@
-import { corsOptionsFor } from './cors-options';
+import { corsOptionsFor, PREFLIGHT_MAX_AGE_SECONDS } from './cors-options';
 
 describe('corsOptionsFor', () => {
   const allowed = (origins: string[] | undefined, origin: string | undefined) =>
@@ -29,8 +29,9 @@ describe('corsOptionsFor', () => {
     );
   });
 
-  // L'app relit `GET /charts` sous condition : sans cela, elle ne voit jamais l'ETag.
-  it('lets the app read the ETag', () => {
-    expect(corsOptionsFor([]).exposedHeaders).toEqual(['ETag']);
+  // Sans elle, le navigateur redemande la permission toutes les cinq secondes.
+  it('lets the browser keep a preflight for two hours', () => {
+    expect(PREFLIGHT_MAX_AGE_SECONDS).toBe(2 * 60 * 60);
+    expect(corsOptionsFor([]).maxAge).toBe(PREFLIGHT_MAX_AGE_SECONDS);
   });
 });

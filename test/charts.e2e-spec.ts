@@ -15,7 +15,7 @@ import { AppModule } from './../src/app.module';
 import { User } from '../src/users/user.schema';
 import { ChartLayout } from '../src/charts/chart-layout.schema';
 import { WORKSPACE_CONNECTION } from '../src/database/workspace-connection';
-import { corsOptionsFor } from '../src/cors-options';
+import { corsOptionsFor, PREFLIGHT_MAX_AGE_SECONDS } from '../src/cors-options';
 import { generateServiceToken, generateUserToken } from './helpers/jwt.helper';
 
 /**
@@ -169,7 +169,10 @@ describe('Chart layouts (e2e)', () => {
    * sur le CORS qui laisse l'app lire cet ETag. Mesuré le 2026-12-15 ; figé ici, pour qu'une mise à
    * jour d'Express ou un réglage `etag` ne le retire pas en silence.
    */
-  describe('reading under condition', () => {
+  // Le navigateur garde la liste et la revalide seul, par l'ETag : l'app n'en sait rien. Il ne le
+  // fait que si le compte pose un ETag et répond `304` ; une mise à jour d'Express ou un réglage
+  // `etag` les retirerait sans un mot.
+  describe('read again by the browser', () => {
     const read = (token: string, etag?: string) => {
       const call = server()
         .get(CHART_LAYOUTS_ROUTE)
@@ -223,31 +226,30 @@ describe('Chart layouts (e2e)', () => {
       await read(mine.token, etag).expect(200);
     });
 
-    // Sans cette exposition, l'app ne lirait jamais l'ETag d'une autre origine.
-    it('lets the app read the ETag from its origin, on the list and on a 304', async () => {
+    // Deux wallets lisent la même adresse : la liste ne se ressert jamais sans redemander.
+    it('must be asked again before each use, a 304 included', async () => {
       const { token } = await account();
       const list = await read(token).expect(200);
       const notModified = await read(token, list.headers['etag']).expect(304);
 
-      for (const res of [list, notModified]) {
-        expect(res.headers['access-control-allow-origin']).toBe(APP_ORIGIN);
-        expect(res.headers['access-control-expose-headers']).toMatch(
-          /(^|,\s*)ETag(\s*,|$)/i,
-        );
-      }
+      expect(list.headers['cache-control']).toBe('no-cache');
+      expect(notModified.headers['cache-control']).toBe('no-cache');
     });
 
-    it('lets the app send If-None-Match from its origin', async () => {
+    it('lets the app in from its origin, and the browser keep that permission', async () => {
       const res = await server()
         .options(CHART_LAYOUTS_ROUTE)
         .set('Origin', APP_ORIGIN)
         .set('Access-Control-Request-Method', 'GET')
-        .set('Access-Control-Request-Headers', 'authorization,if-none-match')
+        .set('Access-Control-Request-Headers', 'authorization')
         .expect(204);
 
       expect(res.headers['access-control-allow-origin']).toBe(APP_ORIGIN);
       expect(res.headers['access-control-allow-headers']).toMatch(
-        /if-none-match/i,
+        /authorization/i,
+      );
+      expect(res.headers['access-control-max-age']).toBe(
+        String(PREFLIGHT_MAX_AGE_SECONDS),
       );
     });
 

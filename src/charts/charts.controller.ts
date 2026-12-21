@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Put,
   Query,
   Req,
@@ -31,7 +32,16 @@ import { ChartsService } from './charts.service';
 export class ChartsController {
   constructor(private readonly chartsService: ChartsService) {}
 
+  /**
+   * `no-cache` : le navigateur garde cette liste, mais redemande toujours avant de s'en servir. Il
+   * renvoie seul l'ETag qu'Express pose, et prend un `304` sans corps si rien n'a bougé ; l'app n'a
+   * rien à en faire (mesuré le 2026-12-21). Sans cet en-tête, un cache a le droit d'estimer seul une
+   * durée de validité (RFC 9111 § 4.2.2), et l'adresse est la même pour deux wallets : la norme ne
+   * lui interdirait pas de resservir la liste de l'un à l'autre. Pas `no-store`, qui ferait tout
+   * retélécharger à chaque lecture.
+   */
   @Get()
+  @Header('Cache-Control', 'no-cache')
   list(@Req() req: Request): Promise<ChartLayoutRecord[]> {
     return this.chartsService.list(req.user!.id);
   }

@@ -348,12 +348,17 @@ the same mechanism as the library. The contract is `chart-layout.ts` in `@syldel
   `layout`, is stored as written and never read. It belongs to the app.
 - Deleting an account (`DELETE /internal/users/by-wallet/:wallet`, outside production) removes all its charts,
   traces included.
-- **Conditional reads** (step 5c, 2026-12-17): `GET /charts` carries a weak ETag — Express's default, computed on the
-  body — and answers `304` without a body when it comes back in `If-None-Match`. The app reads the list that way, so a
-  read with nothing new costs no list. **CORS exposes `ETag`** (`src/cors-options.ts`, shared by `main.ts` and the
-  e2e tests): a response header outside the few that CORS lets a page read never reaches a page of another origin —
-  the dev server, the phone's WebView — and the app would read the whole list every time. Both are pinned by
-  `test/charts.e2e-spec.ts`, so that an Express update or an `etag` setting cannot remove them silently.
+- **The browser asks again before each use of the list, and the app has nothing to do** (2026-12-21): `GET /charts`
+  answers `Cache-Control: no-cache` and carries the weak ETag Express computes on the body. The browser keeps the
+  list, sends that ETag back by itself, and takes a `304` without a body when nothing changed. Without the header, a
+  cache may decide on its own how long the list stays valid (RFC 9111 § 4.2.2), on an address two wallets share.
+  Both are pinned by `test/charts.e2e-spec.ts`, so that an Express update or an `etag` setting cannot remove them
+  silently.
+  ⚠️ The other lists of the account (strategies, pairs, marketplace) do not send the header yet. Chromium asks again
+  all the same (measured on 2026-12-21 on a list without it), but the standard does not guarantee it.
+- **CORS keeps a preflight for two hours** (`src/cors-options.ts`, 2026-12-21, for every route): the app comes from
+  another origin with a token, so the browser asks for permission before each request, and keeps the answer five
+  seconds by default. Three reads seven seconds apart: six requests without it, four with it.
 
 ### Roles and permissions (since 2026-12-01)
 
